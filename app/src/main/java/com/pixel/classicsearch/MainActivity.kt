@@ -3,46 +3,53 @@ package com.pixel.classicsearch
 import android.app.Activity
 import android.app.role.RoleManager
 import android.appwidget.AppWidgetManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.HapticFeedbackConstants
 import android.view.View
-import android.widget.Button
 import android.widget.ImageView
 import android.widget.RadioGroup
-import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
+import com.google.android.material.slider.Slider
 import rikka.shizuku.Shizuku
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
 
     private var appWidgetId = AppWidgetManager.INVALID_APPWIDGET_ID
     private var hasAutoRequestedShizuku = false
+    private var isBindingUi = false
     @Volatile private var isGrantingViaShizuku = false
+    @Volatile private var isApplyingDockSettings = false
     private val ioExecutor = Executors.newSingleThreadExecutor()
 
     private lateinit var txtDefaultSearchStatus: TextView
-    private lateinit var btnDefaultSearchEngine: Button
+    private lateinit var btnDefaultSearchEngine: MaterialButton
     private lateinit var txtShizukuStatus: TextView
     private lateinit var txtWriteSecureStatus: TextView
     private lateinit var txtA11yStatus: TextView
-    private lateinit var btnRequestShizuku: Button
+    private lateinit var btnRequestShizuku: MaterialButton
+    private lateinit var btnCopyAdb: MaterialButton
+    private lateinit var btnCopyAdbRestore: MaterialButton
     private lateinit var txtDockStatus: TextView
     private lateinit var switchReplaceDock: MaterialSwitch
 
@@ -55,21 +62,29 @@ class MainActivity : AppCompatActivity() {
     private val shizukuPermissionListener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
         if (requestCode == ShizukuHelper.SHIZUKU_REQUEST_CODE) {
             if (grantResult == PackageManager.PERMISSION_GRANTED) {
-                Toast.makeText(this, "Shizuku permission granted", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, R.string.toast_shizuku_granted, Toast.LENGTH_SHORT).show()
                 grantAndEnableAsync(showSuccessToast = true)
             } else {
-                Toast.makeText(this, "Shizuku permission denied", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, R.string.toast_shizuku_denied, Toast.LENGTH_SHORT).show()
                 updateStatusUi()
             }
         }
     }
 
     private val shizukuBinderReceivedListener = Shizuku.OnBinderReceivedListener {
-        runOnUiThread { updateStatusUi() }
+        runOnUiThread {
+            if (!isFinishing && !isDestroyed) {
+                updateStatusUi()
+            }
+        }
     }
 
     private val shizukuBinderDeadListener = Shizuku.OnBinderDeadListener {
-        runOnUiThread { updateStatusUi() }
+        runOnUiThread {
+            if (!isFinishing && !isDestroyed) {
+                updateStatusUi()
+            }
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -90,19 +105,21 @@ class MainActivity : AppCompatActivity() {
         txtWriteSecureStatus = findViewById(R.id.txt_write_secure_status)
         txtA11yStatus = findViewById(R.id.txt_a11y_status)
         btnRequestShizuku = findViewById(R.id.btn_request_shizuku)
+        btnCopyAdb = findViewById(R.id.btn_copy_adb)
+        btnCopyAdbRestore = findViewById(R.id.btn_copy_adb_restore)
         switchReplaceDock = findViewById(R.id.switch_replace_dock)
         txtDockStatus = findViewById(R.id.txt_dock_status)
 
         val rowA11yStatus = findViewById<View>(R.id.row_a11y_status)
         val rgFrameStyle = findViewById<RadioGroup>(R.id.rg_frame_style)
         val rgIconStyle = findViewById<RadioGroup>(R.id.rg_icon_style)
-        val seekOpacity = findViewById<SeekBar>(R.id.seek_opacity)
+        val sliderOpacity = findViewById<Slider>(R.id.slider_opacity)
         val txtOpacityValue = findViewById<TextView>(R.id.txt_opacity_value)
-        val seekOuterAlpha = findViewById<SeekBar>(R.id.seek_outer_alpha)
+        val sliderOuterAlpha = findViewById<Slider>(R.id.slider_outer_alpha)
         val txtOuterAlphaValue = findViewById<TextView>(R.id.txt_outer_alpha_value)
-        val seekRingGap = findViewById<SeekBar>(R.id.seek_ring_gap)
+        val sliderRingGap = findViewById<Slider>(R.id.slider_ring_gap)
         val txtRingGapValue = findViewById<TextView>(R.id.txt_ring_gap_value)
-        val seekCornerRadius = findViewById<SeekBar>(R.id.seek_corner_radius)
+        val sliderCornerRadius = findViewById<Slider>(R.id.slider_corner_radius)
         val txtCornerRadiusValue = findViewById<TextView>(R.id.txt_corner_radius_value)
         val switchHaptic = findViewById<MaterialSwitch>(R.id.switch_haptic)
         val rgHapticStyle = findViewById<RadioGroup>(R.id.rg_haptic_style)
@@ -112,8 +129,8 @@ class MainActivity : AppCompatActivity() {
         val txtMiddleActionDesc = findViewById<TextView>(R.id.txt_middle_action_desc)
         val rowAiAction = findViewById<View>(R.id.row_ai_action)
         val txtAiActionDesc = findViewById<TextView>(R.id.txt_ai_action_desc)
-        val btnPinWidget = findViewById<Button>(R.id.btn_pin_widget)
-        val btnSave = findViewById<Button>(R.id.btn_save_config)
+        val btnPinWidget = findViewById<MaterialButton>(R.id.btn_pin_widget)
+        val btnSave = findViewById<MaterialButton>(R.id.btn_save_config)
 
         // Live preview views
         val bgOuterLayer = findViewById<View>(R.id.bg_outer_layer)
@@ -150,13 +167,30 @@ class MainActivity : AppCompatActivity() {
             handleShizukuAction()
         }
 
+        btnCopyAdb.setOnClickListener {
+            copyCommandToClipboard(
+                ServiceHelper.buildAdbEnableCommand(),
+                R.string.toast_adb_copied
+            )
+        }
+
+        btnCopyAdbRestore.setOnClickListener {
+            copyCommandToClipboard(
+                ServiceHelper.buildAdbRestoreCommand(),
+                R.string.toast_adb_restore_copied
+            )
+        }
+
         rowA11yStatus.setOnClickListener {
             try {
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            } catch (_: Exception) {}
+            } catch (_: Exception) {
+                // Settings activity unavailable on this device
+            }
         }
 
-        // Load saved preferences
+        // Load saved preferences without firing change listeners
+        isBindingUi = true
         when (WidgetPrefs.getSurfaceStyle(this)) {
             WidgetPrefs.SURFACE_DEEP_RING -> rgFrameStyle.check(R.id.rb_frame_deep)
             WidgetPrefs.SURFACE_PASTEL -> rgFrameStyle.check(R.id.rb_frame_pastel)
@@ -170,21 +204,22 @@ class MainActivity : AppCompatActivity() {
             WidgetPrefs.ICON_CLASSIC_COLOR -> rgIconStyle.check(R.id.rb_icon_color)
         }
 
-        val initialOpacity = WidgetPrefs.getOpacityPercent(this)
-        seekOpacity.progress = initialOpacity
-        txtOpacityValue.text = "$initialOpacity%"
+        val initialOpacity = WidgetPrefs.getOpacityPercent(this).coerceIn(30, 100)
+        sliderOpacity.value = initialOpacity.toFloat()
+        txtOpacityValue.text = getString(R.string.format_percent, initialOpacity)
 
-        val initialOuterAlpha = WidgetPrefs.getOuterAlphaPercent(this)
-        seekOuterAlpha.progress = initialOuterAlpha
-        txtOuterAlphaValue.text = "$initialOuterAlpha%"
+        val initialOuterAlpha = WidgetPrefs.getOuterAlphaPercent(this).coerceIn(0, 100)
+        sliderOuterAlpha.value = initialOuterAlpha.toFloat()
+        txtOuterAlphaValue.text = getString(R.string.format_percent, initialOuterAlpha)
 
-        val initialRingGap = WidgetPrefs.getRingGapDp(this)
-        seekRingGap.progress = initialRingGap
-        txtRingGapValue.text = "$initialRingGap dp"
+        val initialRingGap = WidgetPrefs.getRingGapDp(this).coerceIn(2, 12)
+        sliderRingGap.value = initialRingGap.toFloat()
+        txtRingGapValue.text = getString(R.string.format_dp, initialRingGap)
 
         val initialCornerRadius = WidgetPrefs.getCornerRadiusDp(this)
-        seekCornerRadius.progress = initialCornerRadius
-        txtCornerRadiusValue.text = "$initialCornerRadius dp"
+            .coerceIn(WidgetPrefs.MIN_CORNER_RADIUS_DP, WidgetPrefs.MAX_CORNER_RADIUS_DP)
+        sliderCornerRadius.value = initialCornerRadius.toFloat()
+        txtCornerRadiusValue.text = getString(R.string.format_dp, initialCornerRadius)
 
         switchHaptic.isChecked = WidgetPrefs.isHapticEnabled(this)
         when (WidgetPrefs.getHapticStyle(this)) {
@@ -193,6 +228,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         switchReplaceDock.isChecked = WidgetPrefs.isReplaceDockEnabled(this)
+        isBindingUi = false
 
         fun getSelectedSurfaceStyle(): Int = when (rgFrameStyle.checkedRadioButtonId) {
             R.id.rb_frame_pastel -> WidgetPrefs.SURFACE_PASTEL
@@ -231,11 +267,11 @@ class MainActivity : AppCompatActivity() {
         fun refreshStylePreview() {
             val density = resources.displayMetrics.density
             val surfaceStyle = getSelectedSurfaceStyle()
-            val gapDp = seekRingGap.progress
+            val gapDp = sliderRingGap.value.roundToInt()
             val gapPx = (gapDp * density).roundToInt()
-            val radiusDp = seekCornerRadius.progress
+            val radiusDp = sliderCornerRadius.value.roundToInt()
             val outerRadiusPx = radiusDp * density
-            val innerHeightDp = (62 - 2 * gapDp).coerceAtLeast(24)
+            val innerHeightDp = (WidgetGeometryHelper.DEFAULT_OUTER_HEIGHT_DP - 2 * gapDp).coerceAtLeast(24)
             val innerHeightPx = (innerHeightDp * density).roundToInt()
             val innerRadiusPx = (radiusDp - gapDp).coerceIn(4, innerHeightDp / 2) * density
 
@@ -275,29 +311,32 @@ class MainActivity : AppCompatActivity() {
         }
 
         fun refreshOpacityPreview(
-            opacity: Int = seekOpacity.progress,
-            outerAlpha: Int = seekOuterAlpha.progress
+            opacity: Int = sliderOpacity.value.roundToInt(),
+            outerAlpha: Int = sliderOuterAlpha.value.roundToInt()
         ) {
-            txtOpacityValue.text = "$opacity%"
-            txtOuterAlphaValue.text = "$outerAlpha%"
+            txtOpacityValue.text = getString(R.string.format_percent, opacity)
+            txtOuterAlphaValue.text = getString(R.string.format_percent, outerAlpha)
             val mainAlpha = opacity / 100f
             previewOuter.alpha = mainAlpha
             bgOuterLayer.alpha = mainAlpha * (outerAlpha / 100f)
         }
 
         fun autoSaveAndRefreshWidget() {
-            WidgetPrefs.setSurfaceStyle(this, getSelectedSurfaceStyle())
-            WidgetPrefs.setIconStyle(this, getSelectedIconStyle())
-            WidgetPrefs.setOpacityPercent(this, seekOpacity.progress)
-            WidgetPrefs.setOuterAlphaPercent(this, seekOuterAlpha.progress)
-            WidgetPrefs.setRingGapDp(this, seekRingGap.progress)
-            WidgetPrefs.setCornerRadiusDp(this, seekCornerRadius.progress)
-            WidgetPrefs.setHapticEnabled(this, switchHaptic.isChecked)
-            WidgetPrefs.setHapticStyle(this, getSelectedHapticStyle())
-            WidgetPrefs.setMicAction(this, selectedMicAction)
-            WidgetPrefs.setMiddleAction(this, selectedMiddleAction)
-            WidgetPrefs.setAiAction(this, selectedAiAction)
-            WidgetPrefs.setReplaceDockEnabled(this, switchReplaceDock.isChecked)
+            WidgetPrefs.saveAll(
+                context = this,
+                surfaceStyle = getSelectedSurfaceStyle(),
+                iconStyle = getSelectedIconStyle(),
+                opacityPercent = sliderOpacity.value.roundToInt(),
+                outerAlphaPercent = sliderOuterAlpha.value.roundToInt(),
+                ringGapDp = sliderRingGap.value.roundToInt(),
+                cornerRadiusDp = sliderCornerRadius.value.roundToInt(),
+                hapticEnabled = switchHaptic.isChecked,
+                hapticStyle = getSelectedHapticStyle(),
+                micAction = selectedMicAction,
+                middleAction = selectedMiddleAction,
+                aiAction = selectedAiAction,
+                replaceDockEnabled = switchReplaceDock.isChecked
+            )
             ClassicSearchWidgetProvider.updateAllWidgets(this)
         }
 
@@ -306,69 +345,70 @@ class MainActivity : AppCompatActivity() {
         refreshOpacityPreview(initialOpacity, initialOuterAlpha)
 
         switchHaptic.setOnCheckedChangeListener { v, _ ->
+            if (isBindingUi) return@setOnCheckedChangeListener
             performPreviewHaptic(v)
             autoSaveAndRefreshWidget()
         }
-        switchReplaceDock.setOnCheckedChangeListener { v, _ ->
+        switchReplaceDock.setOnCheckedChangeListener { v, isChecked ->
+            if (isBindingUi) return@setOnCheckedChangeListener
             performPreviewHaptic(v)
             autoSaveAndRefreshWidget()
+            if (ShizukuHelper.hasWriteSecureSettings(applicationContext)) {
+                applyDockSettingsAsync(enable = isChecked, showToast = true)
+            } else {
+                updateStatusUi()
+            }
         }
         rgFrameStyle.setOnCheckedChangeListener { v, _ ->
+            if (isBindingUi) return@setOnCheckedChangeListener
             performPreviewHaptic(v)
             refreshStylePreview()
             autoSaveAndRefreshWidget()
         }
         rgIconStyle.setOnCheckedChangeListener { v, _ ->
+            if (isBindingUi) return@setOnCheckedChangeListener
             performPreviewHaptic(v)
             refreshStylePreview()
             autoSaveAndRefreshWidget()
         }
         rgHapticStyle.setOnCheckedChangeListener { v, _ ->
+            if (isBindingUi) return@setOnCheckedChangeListener
             performPreviewHaptic(v)
             autoSaveAndRefreshWidget()
         }
 
-        seekOpacity.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                refreshOpacityPreview(progress, seekOuterAlpha.progress)
-            }
-            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
-            override fun onStopTrackingTouch(seekBar: SeekBar?) {
+        val saveOnReleaseListener = object : Slider.OnSliderTouchListener {
+            override fun onStartTrackingTouch(slider: Slider) {}
+            override fun onStopTrackingTouch(slider: Slider) {
                 autoSaveAndRefreshWidget()
             }
-        })
+        }
 
-        seekOuterAlpha.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                refreshOpacityPreview(seekOpacity.progress, progress)
-            }
-            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
-            override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                autoSaveAndRefreshWidget()
-            }
-        })
+        sliderOpacity.addOnChangeListener { _, value, fromUser ->
+            if (!fromUser && isBindingUi) return@addOnChangeListener
+            refreshOpacityPreview(value.roundToInt(), sliderOuterAlpha.value.roundToInt())
+        }
+        sliderOpacity.addOnSliderTouchListener(saveOnReleaseListener)
 
-        seekRingGap.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                txtRingGapValue.text = "$progress dp"
-                refreshStylePreview()
-            }
-            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
-            override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                autoSaveAndRefreshWidget()
-            }
-        })
+        sliderOuterAlpha.addOnChangeListener { _, value, fromUser ->
+            if (!fromUser && isBindingUi) return@addOnChangeListener
+            refreshOpacityPreview(sliderOpacity.value.roundToInt(), value.roundToInt())
+        }
+        sliderOuterAlpha.addOnSliderTouchListener(saveOnReleaseListener)
 
-        seekCornerRadius.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                txtCornerRadiusValue.text = "$progress dp"
-                refreshStylePreview()
-            }
-            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
-            override fun onStopTrackingTouch(seekBar: SeekBar?) {
-                autoSaveAndRefreshWidget()
-            }
-        })
+        sliderRingGap.addOnChangeListener { _, value, fromUser ->
+            if (!fromUser && isBindingUi) return@addOnChangeListener
+            txtRingGapValue.text = getString(R.string.format_dp, value.roundToInt())
+            refreshStylePreview()
+        }
+        sliderRingGap.addOnSliderTouchListener(saveOnReleaseListener)
+
+        sliderCornerRadius.addOnChangeListener { _, value, fromUser ->
+            if (!fromUser && isBindingUi) return@addOnChangeListener
+            txtCornerRadiusValue.text = getString(R.string.format_dp, value.roundToInt())
+            refreshStylePreview()
+        }
+        sliderCornerRadius.addOnSliderTouchListener(saveOnReleaseListener)
 
         rowMicAction.setOnClickListener { v ->
             performPreviewHaptic(v)
@@ -412,11 +452,7 @@ class MainActivity : AppCompatActivity() {
             if (appWidgetManager.isRequestPinAppWidgetSupported) {
                 appWidgetManager.requestPinAppWidget(provider, null, null)
             } else {
-                Toast.makeText(
-                    this,
-                    "Long-press on home screen -> Widgets -> Pixel Search",
-                    Toast.LENGTH_LONG
-                ).show()
+                Toast.makeText(this, R.string.toast_pin_widget_hint, Toast.LENGTH_LONG).show()
             }
         }
 
@@ -425,42 +461,8 @@ class MainActivity : AppCompatActivity() {
             val replaceDock = switchReplaceDock.isChecked
             autoSaveAndRefreshWidget()
 
-            val appCtx = applicationContext
-            if (ShizukuHelper.hasWriteSecureSettings(appCtx)) {
-                val targetValue = if (replaceDock) packageName else null
-                ioExecutor.execute {
-                    try {
-                        Settings.Secure.putString(
-                            appCtx.contentResolver,
-                            ServiceHelper.KEY_SELECTED_SEARCH_ENGINE,
-                            targetValue
-                        )
-                        runOnUiThread {
-                            if (!isFinishing && !isDestroyed) {
-                                updateStatusUi()
-                                Toast.makeText(
-                                    this,
-                                    if (replaceDock) {
-                                        "Search dock updated!"
-                                    } else {
-                                        "Restored stock search dock"
-                                    },
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                        }
-                    } catch (_: SecurityException) {
-                        runOnUiThread {
-                            if (!isFinishing && !isDestroyed) {
-                                Toast.makeText(
-                                    this,
-                                    "Missing WRITE_SECURE_SETTINGS permission",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            }
-                        }
-                    }
-                }
+            if (ShizukuHelper.hasWriteSecureSettings(applicationContext)) {
+                applyDockSettingsAsync(enable = replaceDock, showToast = true)
             } else {
                 Toast.makeText(this, R.string.toast_widget_updated, Toast.LENGTH_SHORT).show()
             }
@@ -473,6 +475,87 @@ class MainActivity : AppCompatActivity() {
         }
 
         updateStatusUi()
+    }
+
+    private fun executeOnIo(block: () -> Unit): Boolean {
+        if (ioExecutor.isShutdown) return false
+        return try {
+            ioExecutor.execute(block)
+            true
+        } catch (_: RejectedExecutionException) {
+            false
+        }
+    }
+
+    private fun copyCommandToClipboard(command: String, toastResId: Int) {
+        val clipboard = getSystemService(ClipboardManager::class.java) ?: return
+        val clip = ClipData.newPlainText(getString(R.string.adb_clipboard_label), command)
+        clipboard.setPrimaryClip(clip)
+        Toast.makeText(this, toastResId, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun applyDockSettingsAsync(enable: Boolean, showToast: Boolean) {
+        if (isApplyingDockSettings) return
+        isApplyingDockSettings = true
+        val appCtx = applicationContext
+        val scheduled = executeOnIo {
+            var applied = false
+            var restarted = false
+            var missingPermission = false
+            try {
+                applied = ServiceHelper.applyDockReplacement(appCtx, enable)
+                if (applied && enable) {
+                    ServiceHelper.ensureAccessibilityServiceEnabled(appCtx)
+                }
+                if (applied && ShizukuHelper.isRunning() && ShizukuHelper.isPermissionGranted()) {
+                    restarted = ShizukuHelper.restartPixelLauncher()
+                }
+            } catch (_: SecurityException) {
+                missingPermission = true
+            } finally {
+                isApplyingDockSettings = false
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                updateStatusUi()
+                if (!showToast) return@runOnUiThread
+                when {
+                    missingPermission -> Toast.makeText(
+                        this,
+                        R.string.toast_missing_write_secure,
+                        Toast.LENGTH_LONG
+                    ).show()
+                    !applied -> Toast.makeText(
+                        this,
+                        R.string.toast_dock_update_failed,
+                        Toast.LENGTH_LONG
+                    ).show()
+                    enable && restarted -> Toast.makeText(
+                        this,
+                        R.string.toast_dock_updated_restarted,
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    enable -> Toast.makeText(
+                        this,
+                        R.string.toast_dock_updated,
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    restarted -> Toast.makeText(
+                        this,
+                        R.string.toast_dock_restored_restarted,
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    else -> Toast.makeText(
+                        this,
+                        R.string.toast_dock_restored,
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+        if (!scheduled) {
+            isApplyingDockSettings = false
+        }
     }
 
     private fun applyWindowInsets() {
@@ -539,53 +622,50 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    private fun isDefaultSearchEngineRoleHeld(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
-        return try {
-            val roleManager = getSystemService(RoleManager::class.java) ?: return false
-            roleManager.isRoleAvailable(ROLE_SEARCH_ENGINE) && roleManager.isRoleHeld(ROLE_SEARCH_ENGINE)
-        } catch (_: Throwable) {
-            false
-        }
-    }
-
-    private fun isDefaultSearchEngineActive(): Boolean {
-        if (isDefaultSearchEngineRoleHeld()) return true
-        return try {
-            Settings.Secure.getString(
-                contentResolver,
-                ServiceHelper.KEY_SELECTED_SEARCH_ENGINE
-            ) == packageName
-        } catch (_: Throwable) {
-            false
+    private fun resolveSearchEngineRole(): String {
+        return if (Build.VERSION.SDK_INT >= 37) {
+            RoleManager.ROLE_SEARCH_ENGINE
+        } else {
+            ServiceHelper.ROLE_SEARCH_ENGINE
         }
     }
 
     private fun requestDefaultSearchEngine() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            try {
-                val roleManager = getSystemService(RoleManager::class.java)
-                if (roleManager != null && roleManager.isRoleAvailable(ROLE_SEARCH_ENGINE)) {
-                    roleRequestLauncher.launch(roleManager.createRequestRoleIntent(ROLE_SEARCH_ENGINE))
-                    return
-                }
-            } catch (_: Throwable) {
-                // Fall through to launcher / system search settings
+        try {
+            val roleManager = getSystemService(RoleManager::class.java)
+            val role = resolveSearchEngineRole()
+            if (roleManager != null && roleManager.isRoleAvailable(role)) {
+                roleRequestLauncher.launch(roleManager.createRequestRoleIntent(role))
+                return
             }
+        } catch (_: Throwable) {
+            // Fall through to launcher / system search settings
         }
 
         val candidates = listOf(
             Intent().setComponent(
-                ComponentName(PIXEL_LAUNCHER_PACKAGE, "$PIXEL_LAUNCHER_PACKAGE.search.SearchEngineSettings")
+                ComponentName(
+                    ServiceHelper.PIXEL_LAUNCHER_PACKAGE,
+                    "${ServiceHelper.PIXEL_LAUNCHER_PACKAGE}.search.SearchEngineSettings"
+                )
             ),
             Intent().setComponent(
-                ComponentName(PIXEL_LAUNCHER_PACKAGE, "$PIXEL_LAUNCHER_PACKAGE.settings.SearchEngineSettings")
+                ComponentName(
+                    ServiceHelper.PIXEL_LAUNCHER_PACKAGE,
+                    "${ServiceHelper.PIXEL_LAUNCHER_PACKAGE}.settings.SearchEngineSettings"
+                )
             ),
             Intent().setComponent(
-                ComponentName(PIXEL_LAUNCHER_PACKAGE, "$PIXEL_LAUNCHER_PACKAGE.SearchEngineSettings")
+                ComponentName(
+                    ServiceHelper.PIXEL_LAUNCHER_PACKAGE,
+                    "${ServiceHelper.PIXEL_LAUNCHER_PACKAGE}.SearchEngineSettings"
+                )
             ),
             Intent().setComponent(
-                ComponentName(PIXEL_LAUNCHER_PACKAGE, "$PIXEL_LAUNCHER_PACKAGE.SettingsActivity")
+                ComponentName(
+                    ServiceHelper.PIXEL_LAUNCHER_PACKAGE,
+                    "${ServiceHelper.PIXEL_LAUNCHER_PACKAGE}.SettingsActivity"
+                )
             ),
             Intent(ACTION_SEARCH_SETTINGS),
             Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS),
@@ -610,44 +690,82 @@ class MainActivity : AppCompatActivity() {
         if (isGrantingViaShizuku) return
         isGrantingViaShizuku = true
         val appCtx = applicationContext
-        ioExecutor.execute {
-            val granted = ShizukuHelper.grantWriteSecureSettings(appCtx)
-            if (granted) {
-                ServiceHelper.ensureAccessibilityServiceEnabled(appCtx)
-                ShizukuHelper.enableAccessibilityService(appCtx)
+        val enableDock = switchReplaceDock.isChecked
+        val scheduled = executeOnIo {
+            var granted = false
+            try {
+                granted = ShizukuHelper.grantWriteSecureSettings(appCtx)
+                if (granted && enableDock) {
+                    ServiceHelper.applyDockReplacement(appCtx, true)
+                    ServiceHelper.ensureAccessibilityServiceEnabled(appCtx)
+                    ShizukuHelper.enableAccessibilityService(appCtx)
+                    ShizukuHelper.restartPixelLauncher()
+                }
+            } finally {
+                isGrantingViaShizuku = false
             }
             runOnUiThread {
-                isGrantingViaShizuku = false
-                if (!isFinishing && !isDestroyed) {
-                    if (showSuccessToast) {
-                        if (granted) {
-                            Toast.makeText(this, "Permissions granted successfully!", Toast.LENGTH_SHORT).show()
-                        } else {
-                            Toast.makeText(this, "Failed to grant permission via Shizuku", Toast.LENGTH_LONG).show()
-                        }
-                    }
-                    updateStatusUi()
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (showSuccessToast) {
+                    Toast.makeText(
+                        this,
+                        if (granted) R.string.toast_permissions_granted else R.string.toast_permissions_failed,
+                        if (granted) Toast.LENGTH_SHORT else Toast.LENGTH_LONG
+                    ).show()
                 }
+                updateStatusUi()
+            }
+        }
+        if (!scheduled) {
+            isGrantingViaShizuku = false
+        }
+    }
+
+    private fun enableAccessibilityServiceAsync() {
+        val appCtx = applicationContext
+        executeOnIo {
+            val enabled = ServiceHelper.ensureAccessibilityServiceEnabled(appCtx) ||
+                ShizukuHelper.enableAccessibilityService(appCtx)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                Toast.makeText(
+                    this,
+                    if (enabled) R.string.toast_a11y_enabled else R.string.toast_a11y_enable_failed,
+                    if (enabled) Toast.LENGTH_SHORT else Toast.LENGTH_LONG
+                ).show()
+                updateStatusUi()
             }
         }
     }
 
     private fun updateStatusUi() {
-        // 0. Primary Default Search Engine Status
-        val isDefaultActive = isDefaultSearchEngineActive()
-        if (isDefaultActive) {
-            txtDefaultSearchStatus.setText(R.string.status_default_search_active)
-            txtDefaultSearchStatus.setTextColor(Color.parseColor("#2E7D32"))
-        } else {
-            txtDefaultSearchStatus.setText(R.string.status_default_search_inactive)
-            txtDefaultSearchStatus.setTextColor(Color.parseColor("#E65100"))
-        }
+        val colorActive = ContextCompat.getColor(this, R.color.status_active)
+        val colorWarning = ContextCompat.getColor(this, R.color.status_warning)
+        val colorError = ContextCompat.getColor(this, R.color.status_error)
+        val colorInactive = ContextCompat.getColor(this, R.color.status_inactive)
 
+        val dockStatus = ServiceHelper.getDockReplacementStatus(this)
         val isInstalled = ShizukuHelper.isInstalled(this)
         val isRunning = ShizukuHelper.isRunning()
         val isShizukuGranted = ShizukuHelper.isPermissionGranted()
         val hasWriteSecure = ShizukuHelper.hasWriteSecureSettings(this)
         val isA11yActive = ShizukuHelper.isAccessibilityServiceEnabled(this)
+
+        // 0. Primary Default Search Engine Status
+        when {
+            dockStatus.roleSearchEngineHeld -> {
+                txtDefaultSearchStatus.setText(R.string.status_default_search_role)
+                txtDefaultSearchStatus.setTextColor(colorActive)
+            }
+            dockStatus.selectedSearchEngineActive || dockStatus.globalSearchActivityActive -> {
+                txtDefaultSearchStatus.setText(R.string.status_default_search_settings)
+                txtDefaultSearchStatus.setTextColor(colorActive)
+            }
+            else -> {
+                txtDefaultSearchStatus.setText(R.string.status_default_search_inactive)
+                txtDefaultSearchStatus.setTextColor(colorWarning)
+            }
+        }
 
         // Auto-grant WRITE_SECURE_SETTINGS asynchronously if Shizuku is running and permission is granted
         if (!hasWriteSecure && isRunning && isShizukuGranted) {
@@ -660,78 +778,100 @@ class MainActivity : AppCompatActivity() {
             ShizukuHelper.requestPermission(ShizukuHelper.SHIZUKU_REQUEST_CODE)
         }
 
-        val isRu = resources.configuration.locales[0].language == "ru"
-
         // 1. Shizuku Status
         when {
             !isInstalled -> {
-                txtShizukuStatus.text = if (isRu) "Не установлено" else "Not Installed"
-                txtShizukuStatus.setTextColor(Color.parseColor("#757575"))
+                txtShizukuStatus.setText(R.string.status_shizuku_not_installed)
+                txtShizukuStatus.setTextColor(colorInactive)
             }
             !isRunning -> {
-                txtShizukuStatus.text = if (isRu) "Не запущено" else "Not Running"
-                txtShizukuStatus.setTextColor(Color.parseColor("#BA1A1A"))
+                txtShizukuStatus.setText(R.string.status_shizuku_not_running)
+                txtShizukuStatus.setTextColor(colorError)
             }
             isShizukuGranted -> {
-                txtShizukuStatus.text = if (isRu) "Активно" else "Active"
-                txtShizukuStatus.setTextColor(Color.parseColor("#2E7D32"))
+                txtShizukuStatus.setText(R.string.status_shizuku_active)
+                txtShizukuStatus.setTextColor(colorActive)
             }
             else -> {
-                txtShizukuStatus.text = if (isRu) "Требует доступ" else "Need Permission"
-                txtShizukuStatus.setTextColor(Color.parseColor("#E65100"))
+                txtShizukuStatus.setText(R.string.status_shizuku_need_permission)
+                txtShizukuStatus.setTextColor(colorWarning)
             }
         }
 
-        // 2. WRITE_SECURE_SETTINGS Status
+        // 2. WRITE_SECURE_SETTINGS Status (read-only: never mutate A11y on main thread here)
         if (hasWriteSecure) {
-            txtWriteSecureStatus.text = if (isRu) "Предоставлено" else "Granted"
-            txtWriteSecureStatus.setTextColor(Color.parseColor("#2E7D32"))
-            ServiceHelper.ensureAccessibilityServiceEnabled(this)
+            txtWriteSecureStatus.setText(R.string.status_write_secure_granted)
+            txtWriteSecureStatus.setTextColor(colorActive)
         } else {
-            txtWriteSecureStatus.text = if (isRu) "Не предоставлено" else "Not Granted"
-            txtWriteSecureStatus.setTextColor(Color.parseColor("#E65100"))
+            txtWriteSecureStatus.setText(R.string.status_write_secure_not_granted)
+            txtWriteSecureStatus.setTextColor(colorWarning)
         }
 
         // 3. Launcher Sync Accessibility Service
         if (isA11yActive) {
-            txtA11yStatus.text = if (isRu) "Активно" else "Active"
-            txtA11yStatus.setTextColor(Color.parseColor("#2E7D32"))
+            txtA11yStatus.setText(R.string.status_a11y_active)
+            txtA11yStatus.setTextColor(colorActive)
         } else {
-            txtA11yStatus.text = if (isRu) "Неактивно" else "Inactive"
-            txtA11yStatus.setTextColor(Color.parseColor("#757575"))
+            txtA11yStatus.setText(R.string.status_a11y_inactive)
+            txtA11yStatus.setTextColor(colorInactive)
         }
 
-        // 4. Dock Fallback Status
-        txtDockStatus.text = if (hasWriteSecure) {
-            if (isRu) "Встроен в док Pixel Launcher" else "Integrated into Pixel Launcher dock"
-        } else {
-            if (isRu) "Требуется разрешение WRITE_SECURE_SETTINGS" else "Requires WRITE_SECURE_SETTINGS permission"
+        // 4. Real Dock Replacement Status
+        when {
+            dockStatus.roleSearchEngineHeld -> {
+                txtDockStatus.setText(R.string.status_dock_active_role)
+                txtDockStatus.setTextColor(colorActive)
+            }
+            dockStatus.selectedSearchEngineActive && dockStatus.globalSearchActivityActive -> {
+                txtDockStatus.setText(R.string.status_dock_active_dual)
+                txtDockStatus.setTextColor(colorActive)
+            }
+            dockStatus.selectedSearchEngineActive || dockStatus.globalSearchActivityActive -> {
+                txtDockStatus.setText(R.string.status_dock_active_partial)
+                txtDockStatus.setTextColor(colorWarning)
+            }
+            !switchReplaceDock.isChecked -> {
+                txtDockStatus.setText(R.string.status_dock_disabled)
+                txtDockStatus.setTextColor(colorInactive)
+            }
+            !hasWriteSecure -> {
+                txtDockStatus.setText(R.string.status_dock_missing_permission)
+                txtDockStatus.setTextColor(colorWarning)
+            }
+            else -> {
+                txtDockStatus.setText(R.string.status_dock_disabled)
+                txtDockStatus.setTextColor(colorInactive)
+            }
         }
 
         // 5. Shizuku Button Text and Action State
         when {
             hasWriteSecure && isA11yActive -> {
-                btnRequestShizuku.text = if (isRu) "Все разрешения активны" else "All Permissions Active"
+                btnRequestShizuku.setText(R.string.btn_shizuku_all_active)
                 btnRequestShizuku.isEnabled = false
             }
+            hasWriteSecure && !isA11yActive && switchReplaceDock.isChecked -> {
+                btnRequestShizuku.setText(R.string.btn_shizuku_enable_a11y)
+                btnRequestShizuku.isEnabled = true
+            }
             isRunning && isShizukuGranted && !hasWriteSecure -> {
-                btnRequestShizuku.text = if (isRu) "Выдать разрешение" else "Grant Permission"
+                btnRequestShizuku.setText(R.string.btn_shizuku_grant)
                 btnRequestShizuku.isEnabled = true
             }
             isRunning && !isShizukuGranted -> {
-                btnRequestShizuku.text = if (isRu) "Запросить доступ" else "Request Access"
+                btnRequestShizuku.setText(R.string.btn_shizuku_request)
                 btnRequestShizuku.isEnabled = true
             }
             !isRunning && isInstalled -> {
-                btnRequestShizuku.text = if (isRu) "Открыть Shizuku" else "Open Shizuku"
+                btnRequestShizuku.setText(R.string.btn_shizuku_open)
                 btnRequestShizuku.isEnabled = true
             }
             !isInstalled -> {
-                btnRequestShizuku.text = if (isRu) "Установить Shizuku" else "Install Shizuku"
+                btnRequestShizuku.setText(R.string.btn_shizuku_install)
                 btnRequestShizuku.isEnabled = true
             }
             else -> {
-                btnRequestShizuku.text = if (isRu) "Настроить Shizuku" else "Configure Shizuku"
+                btnRequestShizuku.setText(R.string.btn_shizuku_configure)
                 btnRequestShizuku.isEnabled = true
             }
         }
@@ -742,26 +882,31 @@ class MainActivity : AppCompatActivity() {
         val isRunning = ShizukuHelper.isRunning()
         val isShizukuGranted = ShizukuHelper.isPermissionGranted()
         val hasWriteSecure = ShizukuHelper.hasWriteSecureSettings(this)
+        val isA11yActive = ShizukuHelper.isAccessibilityServiceEnabled(this)
 
         when {
+            hasWriteSecure && !isA11yActive && switchReplaceDock.isChecked -> {
+                enableAccessibilityServiceAsync()
+            }
             !isInstalled -> {
                 try {
                     val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://shizuku.rikka.app/download/"))
                     startActivity(intent)
                 } catch (_: Exception) {
-                    Toast.makeText(this, "Install Shizuku from Play Store or GitHub", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, R.string.toast_install_shizuku_hint, Toast.LENGTH_LONG).show()
                 }
             }
             !isRunning -> {
-                val intent = packageManager.getLaunchIntentForPackage(ShizukuHelper.SHIZUKU_PACKAGE)
+                val shizukuPkg = ShizukuHelper.findInstalledPackage(this) ?: ShizukuHelper.SHIZUKU_PACKAGE
+                val intent = packageManager.getLaunchIntentForPackage(shizukuPkg)
                 if (intent != null) {
                     try {
                         startActivity(intent)
                     } catch (_: Exception) {
-                        Toast.makeText(this, "Start Shizuku service and return here", Toast.LENGTH_LONG).show()
+                        Toast.makeText(this, R.string.toast_start_shizuku_hint, Toast.LENGTH_LONG).show()
                     }
                 } else {
-                    Toast.makeText(this, "Start Shizuku service and return here", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, R.string.toast_start_shizuku_hint, Toast.LENGTH_LONG).show()
                 }
             }
             !isShizukuGranted -> {
@@ -831,7 +976,7 @@ class MainActivity : AppCompatActivity() {
             if (it >= 0) it else if (currentAction.startsWith(WidgetPrefs.PREFIX_APP)) labels.lastIndex else -1
         }
 
-        AlertDialog.Builder(this)
+        MaterialAlertDialogBuilder(this)
             .setTitle(R.string.dialog_select_action)
             .setSingleChoiceItems(labels, checkedIndex) { dialog, which ->
                 dialog.dismiss()
@@ -847,7 +992,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showInstalledAppsDialog(onSelected: (String) -> Unit) {
         val appCtx = applicationContext
-        ioExecutor.execute {
+        executeOnIo {
             val pm = appCtx.packageManager
             val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {
                 addCategory(Intent.CATEGORY_LAUNCHER)
@@ -860,7 +1005,7 @@ class MainActivity : AppCompatActivity() {
             val apps = resolved
                 .mapNotNull { info ->
                     val pkg = info.activityInfo?.packageName ?: return@mapNotNull null
-                    val label = info.loadLabel(pm)?.toString()?.takeIf { it.isNotBlank() } ?: pkg
+                    val label = info.loadLabel(pm).toString().takeIf { it.isNotBlank() } ?: pkg
                     label to pkg
                 }
                 .distinctBy { it.second }
@@ -869,11 +1014,11 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 if (apps.isEmpty()) {
-                    Toast.makeText(this, "No launchable apps found", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, R.string.toast_no_apps_found, Toast.LENGTH_SHORT).show()
                     return@runOnUiThread
                 }
-                val itemLabels = apps.map { "${it.first} (${it.second})" }.toTypedArray()
-                AlertDialog.Builder(this)
+                val itemLabels = apps.map { getString(R.string.format_app_item, it.first, it.second) }.toTypedArray()
+                MaterialAlertDialogBuilder(this)
                     .setTitle(R.string.dialog_choose_app)
                     .setItems(itemLabels) { dialog, which ->
                         dialog.dismiss()
@@ -886,8 +1031,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     companion object {
-        private const val ROLE_SEARCH_ENGINE = "android.app.role.SEARCH_ENGINE"
-        private const val PIXEL_LAUNCHER_PACKAGE = "com.google.android.apps.nexuslauncher"
         private const val ACTION_SEARCH_SETTINGS = "android.search.action.SEARCH_SETTINGS"
     }
 }

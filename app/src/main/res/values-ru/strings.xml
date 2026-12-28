@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Pixel Search</string>
-    <string name="widget_name">Поиск Pixel</string>
+    <string name="app_name">Классический поиск Pixel</string>
+    <string name="widget_name">Классический поиск Pixel</string>
     <string name="widget_description">Классическая поисковая строка Pixel с двойной рамкой, ярлыком Gemini и режимом ИИ</string>
 
     <string name="cd_google_search">Google</string>
@@ -9,15 +9,17 @@
     <string name="cd_gemini_app">Gemini</string>
     <string name="cd_ai_mode">Режим ИИ</string>
 
-    <string name="settings_title">Pixel Search</string>
+    <string name="settings_title">Классический поиск Pixel</string>
     <string name="preview_label">Предпросмотр</string>
 
     <!-- Основная интеграция: поисковая система по умолчанию -->
     <string name="section_default_search_engine">Поисковая система по умолчанию</string>
-    <string name="default_search_engine_title">Использовать Pixel Search в доке</string>
-    <string name="default_search_engine_desc">Выберите Pixel Search поисковой системой по умолчанию, чтобы заменить нижнюю строку поиска Pixel Launcher без Shizuku.</string>
+    <string name="default_search_engine_title">Использовать в доке Pixel Launcher</string>
+    <string name="default_search_engine_desc">Выберите «Классический поиск Pixel» поисковой системой по умолчанию, чтобы заменить нижнюю строку поиска Pixel Launcher без Shizuku.</string>
     <string name="label_default_search_status">Статус</string>
     <string name="status_default_search_active">Активно</string>
+    <string name="status_default_search_role">Активно (роль)</string>
+    <string name="status_default_search_settings">Активно (настройки)</string>
     <string name="status_default_search_inactive">Не выбрано</string>
     <string name="btn_set_default_search_engine">Выбрать по умолчанию</string>
     <string name="toast_default_search_unavailable">Не удалось открыть настройки поиска. Проверьте раздел «Приложения по умолчанию» в настройках Android.</string>
@@ -66,16 +68,72 @@
 
     <!-- Запасной способ (Shizuku / ADB) -->
     <string name="section_shizuku_fallback">Запасной способ (Shizuku / ADB)</string>
-    <string name="shizuku_fallback_desc">Используйте этот вариант на устройствах или в регионах, где отсутствует системный выбор поисковой системы.</string>
+    <string name="shizuku_fallback_desc">Используйте на Android 17 QPR2+ или в регионах без системного выбора поисковой системы. Поддерживаются Shizuku, Shizuku+ и Shizuku-Next, либо скопируйте ADB-команду ниже.</string>
     <string name="option_replace_dock">Заменить док Pixel Launcher</string>
-    <string name="option_replace_dock_desc">Прямая запись selected_search_engine через WRITE_SECURE_SETTINGS</string>
+    <string name="option_replace_dock_desc">Обновляет selected_search_engine и search_global_search_activity через WRITE_SECURE_SETTINGS</string>
     <string name="label_shizuku_status">Служба Shizuku</string>
     <string name="label_write_secure_status">WRITE_SECURE_SETTINGS</string>
     <string name="label_a11y_status">Служба синхронизации</string>
     <string name="btn_request_shizuku">Запросить доступ через Shizuku</string>
+    <string name="btn_copy_adb">Скопировать ADB-команду</string>
+    <string name="btn_copy_adb_restore">Сброс</string>
+    <string name="adb_clipboard_label">ADB-команда Классического поиска Pixel</string>
 
+    <!-- Динамические статусы -->
+    <string name="status_checking">Проверка…</string>
+    <string name="status_shizuku_not_installed">Не установлено</string>
+    <string name="status_shizuku_not_running">Не запущено</string>
+    <string name="status_shizuku_active">Активно</string>
+    <string name="status_shizuku_need_permission">Требует доступ</string>
+    <string name="status_write_secure_granted">Предоставлено</string>
+    <string name="status_write_secure_not_granted">Не предоставлено</string>
+    <string name="status_a11y_active">Активно</string>
+    <string name="status_a11y_inactive">Неактивно</string>
+
+    <string name="status_dock_active_role">Активно через роль поисковой системы</string>
+    <string name="status_dock_active_dual">Активно в доке Pixel Launcher (оба ключа заданы)</string>
+    <string name="status_dock_active_partial">Частично активно — нажмите «Применить» для синхронизации обоих ключей</string>
+    <string name="status_dock_disabled">Отключено — стандартная строка поиска Pixel Launcher</string>
+    <string name="status_dock_missing_permission">Требуется разрешение WRITE_SECURE_SETTINGS</string>
+
+    <!-- Состояния кнопки Shizuku -->
+    <string name="btn_shizuku_all_active">Все разрешения активны</string>
+    <string name="btn_shizuku_enable_a11y">Включить синхронизацию</string>
+    <string name="btn_shizuku_grant">Выдать разрешение</string>
+    <string name="btn_shizuku_request">Запросить доступ</string>
+    <string name="btn_shizuku_open">Открыть Shizuku</string>
+    <string name="btn_shizuku_install">Установить Shizuku</string>
+    <string name="btn_shizuku_configure">Настроить Shizuku</string>
+
+    <!-- Нижние действия -->
     <string name="btn_add_widget">Закрепить как отдельный виджет</string>
     <string name="btn_save">Применить и обновить</string>
+
+    <!-- Форматирование -->
+    <string name="format_percent">%1$d%%</string>
+    <string name="format_dp">%1$d dp</string>
+    <string name="format_app_item">%1$s (%2$s)</string>
+
+    <!-- Уведомления (Toast) -->
     <string name="toast_widget_updated">Виджет обновлён!</string>
-    <string name="accessibility_service_description">Синхронизирует цвета виджета при смене обоев и темы и удерживает поисковую панель в доке Pixel Launcher.</string>
+    <string name="toast_shizuku_granted">Доступ к Shizuku предоставлен</string>
+    <string name="toast_shizuku_denied">В доступе к Shizuku отказано</string>
+    <string name="toast_permissions_granted">Разрешения успешно выданы!</string>
+    <string name="toast_permissions_failed">Не удалось выдать разрешение через Shizuku</string>
+    <string name="toast_a11y_enabled">Служба синхронизации включена</string>
+    <string name="toast_a11y_enable_failed">Не удалось включить службу синхронизации автоматически. Откройте «Спец. возможности».</string>
+    <string name="toast_install_shizuku_hint">Установите Shizuku, Shizuku+ или Shizuku-Next из Play Store или GitHub</string>
+    <string name="toast_start_shizuku_hint">Запустите службу Shizuku и вернитесь сюда</string>
+    <string name="toast_pin_widget_hint">Зажмите рабочий стол → Виджеты → Классический поиск Pixel</string>
+    <string name="toast_dock_updated">Док поиска обновлён!</string>
+    <string name="toast_dock_updated_restarted">Док поиска обновлён, Pixel Launcher перезапущен!</string>
+    <string name="toast_dock_restored">Восстановлен стандартный док поиска</string>
+    <string name="toast_dock_restored_restarted">Стандартный док восстановлен, Pixel Launcher перезапущен!</string>
+    <string name="toast_missing_write_secure">Нет разрешения WRITE_SECURE_SETTINGS</string>
+    <string name="toast_dock_update_failed">Не удалось обновить системные настройки дока</string>
+    <string name="toast_no_apps_found">Подходящие приложения не найдены</string>
+    <string name="toast_adb_copied">ADB-команда включения скопирована</string>
+    <string name="toast_adb_restore_copied">ADB-команда восстановления скопирована</string>
+
+    <string name="accessibility_service_description">Синхронизирует цвета виджета «Классический поиск Pixel» при смене обоев и темы и удерживает поисковую панель в доке Pixel Launcher.</string>
 </resources>

@@ -12,5 +12,5 @@
     android:targetCellHeight="1"
     android:targetCellWidth="5"
     android:updatePeriodMillis="0"
-    android:widgetCategory="home_screen|searchbox"
+    android:widgetCategory="home_screen|searchbox|keyguard"
     android:widgetFeatures="reconfigurable|configuration_optional" />

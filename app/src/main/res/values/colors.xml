@@ -31,4 +31,10 @@
 
     <color name="settings_bg">@android:color/system_neutral1_10</color>
     <color name="settings_card_bg">@android:color/system_neutral1_0</color>
+
+    <!-- Semantic status colors (light theme, high contrast) -->
+    <color name="status_active">#1B6B36</color>
+    <color name="status_warning">#B34B00</color>
+    <color name="status_error">#BA1A1A</color>
+    <color name="status_inactive">@android:color/system_neutral2_600</color>
 </resources>

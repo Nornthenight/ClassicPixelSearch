@@ -1,6 +1,7 @@
 package com.pixel.classicsearch
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -39,5 +40,40 @@ class WidgetPrefsConstantsTest {
         assertEquals(0, WidgetPrefs.ICON_ADAPTIVE_EMERALD)
         assertEquals(1, WidgetPrefs.ICON_DYNAMIC_MONET)
         assertEquals(2, WidgetPrefs.ICON_CLASSIC_COLOR)
+    }
+
+    @Test
+    fun `corner radius migrates legacy 28dp once and allows 28dp after migration`() {
+        // First read on legacy install with saved 28dp migrates once to 31dp
+        val (firstValue, shouldPersistFirst) = WidgetPrefs.resolveCornerRadiusDp(
+            saved = 28,
+            alreadyMigrated = false
+        )
+        assertEquals(31, firstValue)
+        assertTrue(shouldPersistFirst)
+
+        // First read with non-legacy value keeps value and marks migrated
+        val (customFirst, shouldPersistCustom) = WidgetPrefs.resolveCornerRadiusDp(
+            saved = 20,
+            alreadyMigrated = false
+        )
+        assertEquals(20, customFirst)
+        assertTrue(shouldPersistCustom)
+
+        // Subsequent read after migration preserves user-selected 28dp!
+        val (userSelected28, shouldPersistAgain) = WidgetPrefs.resolveCornerRadiusDp(
+            saved = 28,
+            alreadyMigrated = true
+        )
+        assertEquals(28, userSelected28)
+        assertFalse(shouldPersistAgain)
+    }
+
+    @Test
+    fun `corner radius clamps values within supported 12 to 31dp range`() {
+        assertEquals(12, WidgetPrefs.resolveCornerRadiusDp(saved = 4, alreadyMigrated = true).first)
+        assertEquals(31, WidgetPrefs.resolveCornerRadiusDp(saved = 50, alreadyMigrated = true).first)
+        assertEquals(12, WidgetPrefs.resolveCornerRadiusDp(saved = 0, alreadyMigrated = false).first)
+        assertEquals(31, WidgetPrefs.resolveCornerRadiusDp(saved = 99, alreadyMigrated = false).first)
     }
 }

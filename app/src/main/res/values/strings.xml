@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Pixel Search</string>
-    <string name="widget_name">Pixel Search</string>
+    <string name="app_name">Classic Pixel Search</string>
+    <string name="widget_name">Classic Pixel Search</string>
     <string name="widget_description">Classic Pixel search bar with concentric double frame, Gemini shortcut, and AI Mode</string>
 
     <string name="cd_google_search">Google App</string>
@@ -9,15 +9,17 @@
     <string name="cd_gemini_app">Gemini App</string>
     <string name="cd_ai_mode">Google Search AI Mode</string>
 
-    <string name="settings_title">Pixel Search</string>
+    <string name="settings_title">Classic Pixel Search</string>
     <string name="preview_label">Live Preview</string>
 
     <!-- Primary integration: Default Search Engine -->
     <string name="section_default_search_engine">Default Search Engine</string>
-    <string name="default_search_engine_title">Use Pixel Search in Launcher Dock</string>
-    <string name="default_search_engine_desc">Set Pixel Search as your default search engine to integrate directly into Pixel Launcher\'s bottom search bar without Shizuku.</string>
+    <string name="default_search_engine_title">Use Classic Pixel Search in Launcher Dock</string>
+    <string name="default_search_engine_desc">Set Classic Pixel Search as your default search engine to integrate directly into Pixel Launcher\'s bottom search bar without Shizuku.</string>
     <string name="label_default_search_status">Status</string>
     <string name="status_default_search_active">Active</string>
+    <string name="status_default_search_role">Active (Role)</string>
+    <string name="status_default_search_settings">Active (Settings)</string>
     <string name="status_default_search_inactive">Not Set</string>
     <string name="btn_set_default_search_engine">Set as Default Search Engine</string>
     <string name="toast_default_search_unavailable">Could not open search settings. Check Default Apps in Android Settings.</string>
@@ -66,16 +68,72 @@
 
     <!-- Optional Fallback (Shizuku / ADB) -->
     <string name="section_shizuku_fallback">Optional Fallback (Shizuku / ADB)</string>
-    <string name="shizuku_fallback_desc">Use this fallback on devices or regions where the native Default Search Engine picker is unavailable.</string>
+    <string name="shizuku_fallback_desc">Use this fallback on Android 17 QPR2+ or regions where the Default Search Engine picker is restricted. Supports Shizuku, Shizuku+, and Shizuku-Next, or copy the ADB command below.</string>
     <string name="option_replace_dock">Replace Native Pixel Launcher Dock</string>
-    <string name="option_replace_dock_desc">Write selected_search_engine directly via WRITE_SECURE_SETTINGS</string>
+    <string name="option_replace_dock_desc">Updates selected_search_engine and search_global_search_activity via WRITE_SECURE_SETTINGS</string>
     <string name="label_shizuku_status">Shizuku</string>
     <string name="label_write_secure_status">Write Secure Settings</string>
     <string name="label_a11y_status">Launcher Sync Service</string>
     <string name="btn_request_shizuku">Request Shizuku Permission</string>
+    <string name="btn_copy_adb">Copy ADB Command</string>
+    <string name="btn_copy_adb_restore">Restore</string>
+    <string name="adb_clipboard_label">Classic Pixel Search ADB command</string>
 
+    <!-- Dynamic status strings -->
+    <string name="status_checking">Checking…</string>
+    <string name="status_shizuku_not_installed">Not Installed</string>
+    <string name="status_shizuku_not_running">Not Running</string>
+    <string name="status_shizuku_active">Active</string>
+    <string name="status_shizuku_need_permission">Need Permission</string>
+    <string name="status_write_secure_granted">Granted</string>
+    <string name="status_write_secure_not_granted">Not Granted</string>
+    <string name="status_a11y_active">Active</string>
+    <string name="status_a11y_inactive">Inactive</string>
+
+    <string name="status_dock_active_role">Active via Default Search Engine role</string>
+    <string name="status_dock_active_dual">Active in Pixel Launcher dock (dual system keys set)</string>
+    <string name="status_dock_active_partial">Partially active — tap Apply to sync both system keys</string>
+    <string name="status_dock_disabled">Disabled — using stock Pixel Launcher search dock</string>
+    <string name="status_dock_missing_permission">Requires WRITE_SECURE_SETTINGS permission</string>
+
+    <!-- Shizuku button states -->
+    <string name="btn_shizuku_all_active">All Permissions Active</string>
+    <string name="btn_shizuku_enable_a11y">Enable Sync Service</string>
+    <string name="btn_shizuku_grant">Grant Permission</string>
+    <string name="btn_shizuku_request">Request Access</string>
+    <string name="btn_shizuku_open">Open Shizuku</string>
+    <string name="btn_shizuku_install">Install Shizuku</string>
+    <string name="btn_shizuku_configure">Configure Shizuku</string>
+
+    <!-- Bottom actions -->
     <string name="btn_add_widget">Pin as Standalone Widget</string>
     <string name="btn_save">Apply &amp; Update</string>
+
+    <!-- Formatting -->
+    <string name="format_percent">%1$d%%</string>
+    <string name="format_dp">%1$d dp</string>
+    <string name="format_app_item">%1$s (%2$s)</string>
+
+    <!-- Toasts -->
     <string name="toast_widget_updated">Widget updated!</string>
-    <string name="accessibility_service_description">Keeps Pixel Search synchronized with wallpaper/theme changes and preserves the custom Pixel Launcher dock search bar.</string>
+    <string name="toast_shizuku_granted">Shizuku permission granted</string>
+    <string name="toast_shizuku_denied">Shizuku permission denied</string>
+    <string name="toast_permissions_granted">Permissions granted successfully!</string>
+    <string name="toast_permissions_failed">Failed to grant permission via Shizuku</string>
+    <string name="toast_a11y_enabled">Launcher sync service enabled</string>
+    <string name="toast_a11y_enable_failed">Could not enable sync service automatically. Open Accessibility settings.</string>
+    <string name="toast_install_shizuku_hint">Install Shizuku, Shizuku+, or Shizuku-Next from Play Store or GitHub</string>
+    <string name="toast_start_shizuku_hint">Start Shizuku service and return here</string>
+    <string name="toast_pin_widget_hint">Long-press on home screen → Widgets → Classic Pixel Search</string>
+    <string name="toast_dock_updated">Search dock updated!</string>
+    <string name="toast_dock_updated_restarted">Search dock updated &amp; Pixel Launcher restarted!</string>
+    <string name="toast_dock_restored">Restored stock search dock</string>
+    <string name="toast_dock_restored_restarted">Stock search dock restored &amp; Pixel Launcher restarted!</string>
+    <string name="toast_missing_write_secure">Missing WRITE_SECURE_SETTINGS permission</string>
+    <string name="toast_dock_update_failed">Failed to update system dock settings</string>
+    <string name="toast_no_apps_found">No launchable apps found</string>
+    <string name="toast_adb_copied">ADB enable command copied to clipboard</string>
+    <string name="toast_adb_restore_copied">ADB restore command copied to clipboard</string>
+
+    <string name="accessibility_service_description">Keeps Classic Pixel Search synchronized with wallpaper/theme changes and preserves the custom Pixel Launcher dock search bar.</string>
 </resources>

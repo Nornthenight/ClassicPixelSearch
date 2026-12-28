@@ -1,25 +1,70 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
     alias(libs.plugins.android.application)
-    alias(libs.plugins.kotlin.android)
 }
+
+val keystorePath = providers.environmentVariable("KEYSTORE_PATH")
+    .orElse(providers.gradleProperty("KEYSTORE_PATH"))
+    .orNull
+    ?.takeIf { it.isNotBlank() }
+val keystorePassword = providers.environmentVariable("KEYSTORE_PASSWORD")
+    .orElse(providers.gradleProperty("KEYSTORE_PASSWORD"))
+    .orNull
+val releaseKeyAlias = providers.environmentVariable("KEY_ALIAS")
+    .orElse(providers.gradleProperty("KEY_ALIAS"))
+    .orNull
+val releaseKeyPassword = providers.environmentVariable("KEY_PASSWORD")
+    .orElse(providers.gradleProperty("KEY_PASSWORD"))
+    .orNull
+
+val keystoreFile = keystorePath?.let { file(it) }
+if (keystoreFile != null && !keystoreFile.exists()) {
+    logger.warn("KEYSTORE_PATH '{}' does not exist; falling back to debug signing for release builds.", keystorePath)
+}
+
+val hasReleaseSigning = keystoreFile != null &&
+    keystoreFile.exists() &&
+    !keystorePassword.isNullOrEmpty() &&
+    !releaseKeyAlias.isNullOrEmpty() &&
+    !releaseKeyPassword.isNullOrEmpty()
 
 android {
     namespace = "com.pixel.classicsearch"
-    compileSdk = 35
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
 
     defaultConfig {
         applicationId = "com.pixel.classicsearch"
         minSdk = 31 // Android 12+ (Material You / Monet dynamic colors)
-        targetSdk = 35
-        versionCode = 32
-        versionName = "2.0.0"
+        targetSdk = 37
+        versionCode = 33
+        versionName = "2.1.0"
+    }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = keystoreFile
+                storePassword = keystorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseSigning) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -32,13 +77,15 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-
     lint {
-        checkReleaseBuilds = false
+        checkReleaseBuilds = true
         abortOnError = false
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
     }
 }
 
@@ -46,10 +93,9 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.appcompat)
     implementation(libs.material)
-    implementation("androidx.activity:activity-ktx:1.9.3")
-    implementation("dev.rikka.shizuku:api:13.1.5")
-    implementation("dev.rikka.shizuku:provider:13.1.5")
+    implementation(libs.androidx.activity.ktx)
+    implementation(libs.shizuku.api)
+    implementation(libs.shizuku.provider)
 
     testImplementation(libs.junit)
 }
-

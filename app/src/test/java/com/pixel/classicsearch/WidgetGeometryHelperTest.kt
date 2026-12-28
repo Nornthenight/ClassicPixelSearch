@@ -49,4 +49,35 @@ class WidgetGeometryHelperTest {
         val smallPadding = WidgetGeometryHelper.calculatePaddingDp(20f)
         assertEquals(0f, smallPadding, 0.001f)
     }
+
+    @Test
+    fun `resolveOuterHeightDp adapts cleanly to compact Pixel dock and caps desktop height`() {
+        // No launcher bounds -> safe compact default 56dp
+        assertEquals(56, WidgetGeometryHelper.resolveOuterHeightDp(minHeightDp = 0))
+
+        // Pixel Launcher dock 52dp / 56dp
+        assertEquals(52, WidgetGeometryHelper.resolveOuterHeightDp(minHeightDp = 52))
+        assertEquals(56, WidgetGeometryHelper.resolveOuterHeightDp(minHeightDp = 56))
+
+        // Full desktop height caps cleanly at 62dp
+        assertEquals(62, WidgetGeometryHelper.resolveOuterHeightDp(minHeightDp = 62))
+        assertEquals(62, WidgetGeometryHelper.resolveOuterHeightDp(minHeightDp = 110))
+
+        // Very small reported height floors at 48dp
+        assertEquals(48, WidgetGeometryHelper.resolveOuterHeightDp(minHeightDp = 32))
+
+        // OPTION_APPWIDGET_SIZES picks minimum positive height when tighter than minHeightDp
+        assertEquals(
+            54,
+            WidgetGeometryHelper.resolveOuterHeightDp(minHeightDp = 64, sizeHeightsDp = listOf(0f, 54.2f, 70f))
+        )
+        assertEquals(
+            52,
+            WidgetGeometryHelper.resolveOuterHeightDp(minHeightDp = 52, sizeHeightsDp = listOf(60f, 80f))
+        )
+        assertEquals(
+            58,
+            WidgetGeometryHelper.resolveOuterHeightDp(minHeightDp = 0, sizeHeightsDp = listOf(58f, 72f))
+        )
+    }
 }

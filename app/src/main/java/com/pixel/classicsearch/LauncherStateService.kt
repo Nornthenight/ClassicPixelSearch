@@ -13,26 +13,31 @@ import android.provider.Settings
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 
 /**
  * Passive zero-flicker launcher state & theme synchronizer.
  *
  * Guarantees:
- * 1. ZERO FLICKER: selected_search_engine is never dynamically toggled to Google,
- *    keeping the desktop dock 100% solid and flicker-free during rapid swipes.
- * 2. LIVE MONET SYNC: reacts to wallpaper color changes, theme customization overlays,
+ * 1. ZERO FLICKER: dual dock replacement settings (`selected_search_engine` and
+ *    `search_global_search_activity`) are never dynamically toggled to Google,
+ *    keeping the desktop dock solid and flicker-free during rapid swipes.
+ * 2. RELIABLE RE-SYNC: re-verifies `Settings.Secure` on a 2000ms throttle window so
+ *    external resets or toggle changes are always caught and reconciled.
+ * 3. LIVE MONET SYNC: reacts to wallpaper color changes, theme customization overlays,
  *    and relevant configuration changes (night mode, density, locales) to refresh widgets.
  */
 class LauncherStateService : AccessibilityService() {
 
     companion object {
         private const val TAG = "LauncherStateService"
-        private const val PIXEL_LAUNCHER_PKG = "com.google.android.apps.nexuslauncher"
+        private const val ENGINE_CHECK_INTERVAL_MS = 2000L
     }
 
     private val executor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile private var currentEngine: String? = null
+    @Volatile private var currentGlobalSearch: String? = null
     @Volatile private var lastEngineCheckTime: Long = 0L
 
     private var themeCustomizationObserver: ContentObserver? = null
@@ -55,7 +60,7 @@ class LauncherStateService : AccessibilityService() {
 
         val info = serviceInfo ?: AccessibilityServiceInfo()
         info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
-        info.packageNames = arrayOf(PIXEL_LAUNCHER_PKG)
+        info.packageNames = arrayOf(ServiceHelper.PIXEL_LAUNCHER_PACKAGE)
         info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
         info.flags = AccessibilityServiceInfo.DEFAULT
         info.notificationTimeout = 100
@@ -96,6 +101,8 @@ class LauncherStateService : AccessibilityService() {
 
         if (WidgetPrefs.isReplaceDockEnabled(this)) {
             ensureClassicSearchEngine()
+        } else {
+            clearCachedEngineState()
         }
     }
 
@@ -103,6 +110,12 @@ class LauncherStateService : AccessibilityService() {
         lastNightMode = config.uiMode and Configuration.UI_MODE_NIGHT_MASK
         lastDensityDpi = config.densityDpi
         lastLocalesTag = config.locales.toLanguageTags()
+    }
+
+    private fun clearCachedEngineState() {
+        currentEngine = null
+        currentGlobalSearch = null
+        lastEngineCheckTime = 0L
     }
 
     private fun triggerDebouncedWidgetUpdate() {
@@ -118,8 +131,11 @@ class LauncherStateService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
-        if (event.packageName?.toString() != PIXEL_LAUNCHER_PKG) return
-        if (!WidgetPrefs.isReplaceDockEnabled(this)) return
+        if (event.packageName?.toString() != ServiceHelper.PIXEL_LAUNCHER_PACKAGE) return
+        if (!WidgetPrefs.isReplaceDockEnabled(this)) {
+            clearCachedEngineState()
+            return
+        }
 
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             ensureClassicSearchEngine()
@@ -127,58 +143,92 @@ class LauncherStateService : AccessibilityService() {
     }
 
     private fun ensureClassicSearchEngine() {
-        if (!ShizukuHelper.hasWriteSecureSettings(this)) return
+        if (!WidgetPrefs.isReplaceDockEnabled(this)) {
+            clearCachedEngineState()
+            return
+        }
+        if (!ShizukuHelper.hasWriteSecureSettings(this)) {
+            clearCachedEngineState()
+            return
+        }
 
-        val targetEngine = LauncherEnginePolicy.resolveTargetEngine(WidgetPrefs.isReplaceDockEnabled(this))
-            ?: return
+        val targetEngine = LauncherEnginePolicy.resolveTargetEngine(true) ?: return
+        val targetGlobal = LauncherEnginePolicy.resolveTargetGlobalSearchActivity(true) ?: return
         val now = SystemClock.elapsedRealtime()
-        if (currentEngine == targetEngine && now - lastEngineCheckTime < 2000L) {
+        if (currentEngine == targetEngine &&
+            currentGlobalSearch == targetGlobal &&
+            now - lastEngineCheckTime < ENGINE_CHECK_INTERVAL_MS
+        ) {
             return
         }
         lastEngineCheckTime = now
-        applyEngine(targetEngine)
+        applyEngine(targetEngine, targetGlobal)
     }
 
-    private fun applyEngine(targetEngine: String) {
-        if (currentEngine == targetEngine) return
+    private fun applyEngine(targetEngine: String, targetGlobal: String) {
         if (executor.isShutdown) return
 
         try {
             executor.execute {
                 try {
-                    if (!ShizukuHelper.hasWriteSecureSettings(this)) {
-                        currentEngine = null
+                    if (!ShizukuHelper.hasWriteSecureSettings(this) ||
+                        !WidgetPrefs.isReplaceDockEnabled(this)
+                    ) {
+                        clearCachedEngineState()
                         return@execute
                     }
-                    if (!WidgetPrefs.isReplaceDockEnabled(this)) {
-                        currentEngine = null
-                        return@execute
-                    }
+
                     val currentInSettings = Settings.Secure.getString(
                         contentResolver,
                         ServiceHelper.KEY_SELECTED_SEARCH_ENGINE
                     )
-                    if (LauncherEnginePolicy.shouldUpdateEngine(currentInSettings, targetEngine)) {
+                    val currentGlobalInSettings = Settings.Secure.getString(
+                        contentResolver,
+                        ServiceHelper.KEY_GLOBAL_SEARCH_ACTIVITY
+                    )
+                    val plan = LauncherEnginePolicy.computeSyncPlan(
+                        isDockReplacementEnabled = true,
+                        currentEngineInSettings = currentInSettings,
+                        currentGlobalSearchInSettings = currentGlobalInSettings
+                    )
+
+                    if (plan.updateEngine) {
                         val wrote = Settings.Secure.putString(
                             contentResolver,
                             ServiceHelper.KEY_SELECTED_SEARCH_ENGINE,
                             targetEngine
                         )
-                        if (wrote) {
-                            currentEngine = targetEngine
+                        currentEngine = if (wrote) {
                             Log.i(TAG, "Enforced selected_search_engine -> $targetEngine")
+                            targetEngine
                         } else {
-                            currentEngine = null
+                            null
                         }
                     } else {
                         currentEngine = targetEngine
                     }
+
+                    if (plan.updateGlobalSearchActivity) {
+                        val wrote = Settings.Secure.putString(
+                            contentResolver,
+                            ServiceHelper.KEY_GLOBAL_SEARCH_ACTIVITY,
+                            targetGlobal
+                        )
+                        currentGlobalSearch = if (wrote) {
+                            Log.i(TAG, "Enforced search_global_search_activity -> $targetGlobal")
+                            targetGlobal
+                        } else {
+                            null
+                        }
+                    } else {
+                        currentGlobalSearch = targetGlobal
+                    }
                 } catch (e: Exception) {
-                    currentEngine = null
-                    Log.e(TAG, "Failed to update selected_search_engine to $targetEngine", e)
+                    clearCachedEngineState()
+                    Log.e(TAG, "Failed to re-sync dock search settings", e)
                 }
             }
-        } catch (_: java.util.concurrent.RejectedExecutionException) {
+        } catch (_: RejectedExecutionException) {
             // Service teardown in progress, safe to drop trailing trigger
         }
     }

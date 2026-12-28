@@ -6,8 +6,9 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
+import android.util.SizeF
 import android.util.TypedValue
 import android.widget.RemoteViews
 import kotlin.math.roundToInt
@@ -17,14 +18,13 @@ class ClassicSearchWidgetProvider : AppWidgetProvider() {
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         val action = intent.action
-        if (action != AppWidgetManager.ACTION_APPWIDGET_UPDATE && WidgetPrefs.isReplaceDockEnabled(context)) {
-            ServiceHelper.ensureAccessibilityServiceEnabled(context)
-        }
         when (action) {
-            Intent.ACTION_CONFIGURATION_CHANGED,
-            Intent.ACTION_WALLPAPER_CHANGED,
-            Intent.ACTION_LOCALE_CHANGED,
-            Intent.ACTION_MY_PACKAGE_REPLACED,
+            Intent.ACTION_MY_PACKAGE_REPLACED -> {
+                if (WidgetPrefs.isReplaceDockEnabled(context)) {
+                    ServiceHelper.ensureAccessibilityServiceEnabled(context)
+                }
+                updateAllWidgets(context)
+            }
             ACTION_REFRESH_WIDGET -> {
                 updateAllWidgets(context)
             }
@@ -67,6 +67,17 @@ class ClassicSearchWidgetProvider : AppWidgetProvider() {
             }
         }
 
+        private fun readSizeHeightsDp(options: Bundle?): List<Float> {
+            if (options == null) return emptyList()
+            val sizes: ArrayList<SizeF>? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                options.getParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES, SizeF::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                options.getParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES)
+            }
+            return sizes?.map { it.height } ?: emptyList()
+        }
+
         fun updateWidget(
             context: Context,
             appWidgetManager: AppWidgetManager,
@@ -74,22 +85,34 @@ class ClassicSearchWidgetProvider : AppWidgetProvider() {
         ) {
             val views = RemoteViews(context.packageName, R.layout.widget_classic_search)
 
-            // 1. Measure and resolve widget geometry
+            // 1. Measure and resolve adaptive widget geometry from launcher options
             val density = context.resources.displayMetrics.density
-            val outerHeightDp = 62
+            val options = try {
+                appWidgetManager.getAppWidgetOptions(appWidgetId)
+            } catch (_: Exception) {
+                null
+            }
+            val minHeightDp = options?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0) ?: 0
+            val sizeHeightsDp = readSizeHeightsDp(options)
+            val outerHeightDp = WidgetGeometryHelper.resolveOuterHeightDp(minHeightDp, sizeHeightsDp)
             val outerHeightPx = (outerHeightDp * density).roundToInt()
             val outerCapWidthPx = (outerHeightPx / 2).coerceAtLeast(2)
 
-            val ringGapDp = WidgetPrefs.getRingGapDp(context)
+            val maxRingGapDp = ((outerHeightDp - 32) / 2).coerceAtLeast(2)
+            val ringGapDp = WidgetPrefs.getRingGapDp(context).coerceAtMost(maxRingGapDp)
             val ringGapPx = (ringGapDp * density).roundToInt()
 
-            val cornerRadiusDp = WidgetPrefs.getCornerRadiusDp(context).coerceIn(12, 31)
-            val outerRadiusPx = cornerRadiusDp * density
+            val cornerRadiusDp = WidgetPrefs.getCornerRadiusDp(context).coerceIn(
+                WidgetPrefs.MIN_CORNER_RADIUS_DP,
+                WidgetPrefs.MAX_CORNER_RADIUS_DP
+            )
+            val effectiveOuterCornerDp = cornerRadiusDp.toFloat().coerceAtMost(outerHeightDp / 2f)
+            val outerRadiusPx = effectiveOuterCornerDp * density
 
             val innerHeightDp = (outerHeightDp - 2 * ringGapDp).coerceAtLeast(24)
             val innerHeightPx = (innerHeightDp * density).roundToInt()
             val innerCapWidthPx = (innerHeightPx / 2).coerceAtLeast(2)
-            val innerCornerRadiusDp = (cornerRadiusDp - ringGapDp).coerceIn(4, innerHeightDp / 2)
+            val innerCornerRadiusDp = (effectiveOuterCornerDp - ringGapDp).coerceIn(4f, innerHeightDp / 2f)
             val innerCornerRadiusPx = innerCornerRadiusDp * density
 
             val outerAlphaPercent = WidgetPrefs.getOuterAlphaPercent(context)
@@ -120,10 +143,18 @@ class ClassicSearchWidgetProvider : AppWidgetProvider() {
             )
             views.setImageViewBitmap(R.id.bg_ai_circle_layer, aiBitmap)
 
-            // 3. Apply dynamic paddings, dimensions, and alphas
+            // 3. Apply adaptive heights, paddings, dimensions, and alphas
+            views.setViewLayoutHeight(R.id.bg_outer_layer, outerHeightPx.toFloat(), TypedValue.COMPLEX_UNIT_PX)
+            views.setViewLayoutHeight(R.id.search_outer_container, outerHeightPx.toFloat(), TypedValue.COMPLEX_UNIT_PX)
             views.setViewPadding(R.id.search_outer_container, ringGapPx, ringGapPx, ringGapPx, ringGapPx)
             views.setViewLayoutWidth(R.id.ring_gap_spacer, ringGapPx.toFloat(), TypedValue.COMPLEX_UNIT_PX)
             views.setViewLayoutWidth(R.id.ai_button_wrapper, innerHeightPx.toFloat(), TypedValue.COMPLEX_UNIT_PX)
+
+            val actionBtnSizePx = innerHeightPx.coerceAtMost((40f * density).roundToInt())
+            views.setViewLayoutWidth(R.id.btn_voice_search, actionBtnSizePx.toFloat(), TypedValue.COMPLEX_UNIT_PX)
+            views.setViewLayoutHeight(R.id.btn_voice_search, actionBtnSizePx.toFloat(), TypedValue.COMPLEX_UNIT_PX)
+            views.setViewLayoutWidth(R.id.btn_lens_search, actionBtnSizePx.toFloat(), TypedValue.COMPLEX_UNIT_PX)
+            views.setViewLayoutHeight(R.id.btn_lens_search, actionBtnSizePx.toFloat(), TypedValue.COMPLEX_UNIT_PX)
 
             val totalOuterAlpha = (opacityPercent / 100f) * (outerAlphaPercent / 100f)
             views.setFloat(R.id.bg_outer_layer, "setAlpha", totalOuterAlpha)

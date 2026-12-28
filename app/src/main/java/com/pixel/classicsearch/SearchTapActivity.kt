@@ -8,18 +8,18 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.MediaStore
 import android.speech.RecognizerIntent
-import android.view.HapticFeedbackConstants
 
 class SearchTapActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        suppressTransitions()
         super.onCreate(savedInstanceState)
+        suppressOpenTransition()
         handleIntent(intent)
     }
 
@@ -40,13 +40,13 @@ class SearchTapActivity : Activity() {
             TARGET_MIDDLE -> dispatchAction(WidgetPrefs.getMiddleAction(this), WidgetPrefs.ACTION_GEMINI)
             TARGET_AI -> dispatchAction(WidgetPrefs.getAiAction(this), WidgetPrefs.ACTION_AI_MODE)
             else -> {
-                // Stock search dock entry point from Pixel Launcher (via selected_search_engine)
+                // Stock search dock entry point from Pixel Launcher (selected_search_engine / search_global_search_activity)
                 launchGoogleSearch(intent)
             }
         }
 
         finish()
-        suppressTransitions()
+        suppressCloseTransition()
     }
 
     private fun triggerHapticFeedback() {
@@ -62,17 +62,27 @@ class SearchTapActivity : Activity() {
                 getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
             }
 
+            if (vibrator?.hasVibrator() != true) return
+
             val effectId = if (style == WidgetPrefs.HAPTIC_CONTEXT_CLICK) {
                 VibrationEffect.EFFECT_CLICK
             } else {
                 VibrationEffect.EFFECT_TICK
             }
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && vibrator?.hasVibrator() == true) {
-                vibrator.vibrate(VibrationEffect.createPredefined(effectId))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val effect = VibrationEffect.createPredefined(effectId)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    val attrs = VibrationAttributes.Builder()
+                        .setUsage(VibrationAttributes.USAGE_TOUCH)
+                        .build()
+                    vibrator.vibrate(effect, attrs)
+                } else {
+                    vibrator.vibrate(effect)
+                }
             } else {
                 @Suppress("DEPRECATION")
-                vibrator?.vibrate(18L)
+                vibrator.vibrate(18L)
             }
         } catch (_: Exception) {}
     }
@@ -86,11 +96,10 @@ class SearchTapActivity : Activity() {
             )
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
-        val fallback = (packageManager.getLaunchIntentForPackage(GOOGLE_PACKAGE)
-            ?: Intent(Intent.ACTION_WEB_SEARCH)).apply {
+        val launchIntent = packageManager.getLaunchIntentForPackage(GOOGLE_PACKAGE)?.apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
-        safeStartActivity(resolveIntentWithFallback(primary, fallback))
+        tryStartCandidates(primary, launchIntent, createSafeWebSearchIntent())
     }
 
     private fun launchGoogleSearch(intent: Intent?) {
@@ -111,11 +120,7 @@ class SearchTapActivity : Activity() {
                 putExtra(SearchManager.QUERY, trimmedQuery)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             }
-            val genericWebSearch = Intent(Intent.ACTION_WEB_SEARCH).apply {
-                putExtra(SearchManager.QUERY, trimmedQuery)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            }
-            safeStartActivity(resolveIntentWithFallback(googleWebSearch, genericWebSearch))
+            tryStartCandidates(googleWebSearch, createSafeWebSearchIntent(trimmedQuery))
             return
         }
 
@@ -126,19 +131,11 @@ class SearchTapActivity : Activity() {
             )
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
-        val fallback = Intent("com.google.android.googlequicksearchbox.GOOGLE_SEARCH").apply {
+        val googlePkgSearch = Intent("com.google.android.googlequicksearchbox.GOOGLE_SEARCH").apply {
             setPackage(GOOGLE_PACKAGE)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        }.let { pkgIntent ->
-            if (packageManager.resolveActivity(pkgIntent, 0) != null) {
-                pkgIntent
-            } else {
-                Intent(Intent.ACTION_WEB_SEARCH).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-            }
         }
-        safeStartActivity(resolveIntentWithFallback(primary, fallback))
+        tryStartCandidates(primary, googlePkgSearch, createSafeWebSearchIntent())
     }
 
     private fun dispatchAction(action: String, defaultAction: String) {
@@ -154,10 +151,14 @@ class SearchTapActivity : Activity() {
                     )
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 }
+                val googleVoice = Intent(RecognizerIntent.ACTION_WEB_SEARCH).apply {
+                    setPackage(GOOGLE_PACKAGE)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                }
                 val fallback = Intent(RecognizerIntent.ACTION_WEB_SEARCH).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 }
-                safeStartActivity(resolveIntentWithFallback(primary, fallback))
+                tryStartCandidates(primary, googleVoice, fallback)
             }
             resolvedAction == WidgetPrefs.ACTION_GEMINI -> {
                 val primary = Intent(Intent.ACTION_MAIN).apply {
@@ -168,11 +169,13 @@ class SearchTapActivity : Activity() {
                     )
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 }
-                val fallback = (packageManager.getLaunchIntentForPackage(GEMINI_PACKAGE)
-                    ?: Intent(Intent.ACTION_VIEW, Uri.parse("https://gemini.google.com"))).apply {
+                val launchIntent = packageManager.getLaunchIntentForPackage(GEMINI_PACKAGE)?.apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 }
-                safeStartActivity(resolveIntentWithFallback(primary, fallback))
+                val webFallback = Intent(Intent.ACTION_VIEW, Uri.parse("https://gemini.google.com")).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                tryStartCandidates(primary, launchIntent, webFallback)
             }
             resolvedAction == WidgetPrefs.ACTION_GOOGLE_LENS -> {
                 val lensUriIntent = Intent(Intent.ACTION_VIEW, Uri.parse("google://lens")).apply {
@@ -185,8 +188,7 @@ class SearchTapActivity : Activity() {
                 val fallbackWeb = Intent(Intent.ACTION_VIEW, Uri.parse("https://lens.google.com")).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-                val target = resolveIntentWithFallback(lensUriIntent, lensLaunchIntent ?: fallbackWeb)
-                safeStartActivity(target)
+                tryStartCandidates(lensUriIntent, lensLaunchIntent, fallbackWeb)
             }
             resolvedAction == WidgetPrefs.ACTION_AI_MODE -> {
                 val primary = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/gasearch?udm=50")).apply {
@@ -200,7 +202,7 @@ class SearchTapActivity : Activity() {
                     addCategory(Intent.CATEGORY_BROWSABLE)
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-                safeStartActivity(resolveIntentWithFallback(primary, fallback))
+                tryStartCandidates(primary, fallback)
             }
             resolvedAction == WidgetPrefs.ACTION_CHATGPT -> {
                 val appIntent = packageManager.getLaunchIntentForPackage(CHATGPT_PACKAGE)?.apply {
@@ -209,7 +211,7 @@ class SearchTapActivity : Activity() {
                 val fallbackWeb = Intent(Intent.ACTION_VIEW, Uri.parse("https://chatgpt.com")).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-                safeStartActivity(appIntent ?: fallbackWeb)
+                tryStartCandidates(appIntent, fallbackWeb)
             }
             resolvedAction == WidgetPrefs.ACTION_PERPLEXITY -> {
                 val appIntent = packageManager.getLaunchIntentForPackage(PERPLEXITY_PACKAGE)?.apply {
@@ -218,7 +220,7 @@ class SearchTapActivity : Activity() {
                 val fallbackWeb = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.perplexity.ai")).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-                safeStartActivity(appIntent ?: fallbackWeb)
+                tryStartCandidates(appIntent, fallbackWeb)
             }
             resolvedAction == WidgetPrefs.ACTION_QR_SCANNER -> {
                 val gmsProxy = Intent().apply {
@@ -237,13 +239,7 @@ class SearchTapActivity : Activity() {
                 val cameraIntent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-
-                when {
-                    packageManager.resolveActivity(gmsProxy, 0) != null -> safeStartActivity(gmsProxy)
-                    packageManager.resolveActivity(zxing, 0) != null -> safeStartActivity(zxing)
-                    lensApp != null -> safeStartActivity(lensApp)
-                    else -> safeStartActivity(cameraIntent)
-                }
+                tryStartCandidates(gmsProxy, zxing, lensApp, cameraIntent)
             }
             resolvedAction == WidgetPrefs.ACTION_BROWSER_BRAVE -> {
                 val appIntent = packageManager.getLaunchIntentForPackage(BRAVE_PACKAGE)?.apply {
@@ -252,7 +248,7 @@ class SearchTapActivity : Activity() {
                 val fallback = Intent(Intent.ACTION_VIEW, Uri.parse("https://search.brave.com")).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-                safeStartActivity(appIntent ?: fallback)
+                tryStartCandidates(appIntent, fallback)
             }
             resolvedAction == WidgetPrefs.ACTION_BROWSER_FIREFOX -> {
                 val appIntent = packageManager.getLaunchIntentForPackage(FIREFOX_PACKAGE)?.apply {
@@ -261,7 +257,7 @@ class SearchTapActivity : Activity() {
                 val fallback = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com")).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-                safeStartActivity(appIntent ?: fallback)
+                tryStartCandidates(appIntent, fallback)
             }
             resolvedAction == WidgetPrefs.ACTION_BROWSER_CROMITE -> {
                 val appIntent = packageManager.getLaunchIntentForPackage(CROMITE_PACKAGE)?.apply {
@@ -270,15 +266,15 @@ class SearchTapActivity : Activity() {
                 val fallback = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com")).apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
-                safeStartActivity(appIntent ?: fallback)
+                tryStartCandidates(appIntent, fallback)
             }
             resolvedAction.startsWith(WidgetPrefs.PREFIX_APP) -> {
-                val packageName = resolvedAction.removePrefix(WidgetPrefs.PREFIX_APP)
-                val launchIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
+                val pkg = resolvedAction.removePrefix(WidgetPrefs.PREFIX_APP)
+                val launchIntent = packageManager.getLaunchIntentForPackage(pkg)?.apply {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
                 if (launchIntent != null) {
-                    safeStartActivity(launchIntent)
+                    tryStartCandidates(launchIntent)
                 } else {
                     launchGoogleSearch(null)
                 }
@@ -287,29 +283,90 @@ class SearchTapActivity : Activity() {
         }
     }
 
-    private fun resolveIntentWithFallback(primary: Intent, fallback: Intent): Intent {
-        return if (packageManager.resolveActivity(primary, 0) != null) {
-            primary
-        } else {
-            fallback
+    /**
+     * Resolves an `ACTION_WEB_SEARCH` intent strictly excluding our own package to prevent
+     * self-recursion, falling back to an `ACTION_VIEW` HTTPS Google Search URL if no external
+     * handler exists.
+     */
+    private fun createSafeWebSearchIntent(query: String? = null): Intent {
+        val baseSearch = Intent(Intent.ACTION_WEB_SEARCH).apply {
+            if (!query.isNullOrBlank()) {
+                putExtra(SearchManager.QUERY, query)
+            }
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
-    }
-
-    private fun safeStartActivity(intent: Intent) {
-        try {
-            startActivity(intent)
+        val externalHandler = try {
+            packageManager.queryIntentActivities(baseSearch, 0).firstOrNull { info ->
+                val ai = info.activityInfo
+                ai != null && ai.exported && ai.packageName != packageName
+            }
         } catch (_: Exception) {
-            try {
-                startActivity(Intent(Intent.ACTION_WEB_SEARCH).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                })
-            } catch (_: Exception) {}
+            null
+        }
+        if (externalHandler != null) {
+            return Intent(baseSearch).apply {
+                component = ComponentName(
+                    externalHandler.activityInfo.packageName,
+                    externalHandler.activityInfo.name
+                )
+            }
+        }
+        val url = if (!query.isNullOrBlank()) {
+            Uri.parse("https://www.google.com/search").buildUpon()
+                .appendQueryParameter("q", query)
+                .build()
+        } else {
+            Uri.parse("https://www.google.com/search")
+        }
+        return Intent(Intent.ACTION_VIEW, url).apply {
+            addCategory(Intent.CATEGORY_BROWSABLE)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
     }
 
-    private fun suppressTransitions() {
+    /**
+     * Tries each candidate intent in order, verifying the resolved component is exported and not
+     * inside our own package, and catching launch exceptions (e.g. `SecurityException`) so
+     * subsequent fallbacks run instead of jumping straight to web search.
+     */
+    private fun tryStartCandidates(vararg candidates: Intent?) {
+        for (candidate in candidates) {
+            if (candidate == null) continue
+            val resolveInfo = try {
+                packageManager.resolveActivity(candidate, 0)
+            } catch (_: Exception) {
+                null
+            } ?: continue
+            val ai = resolveInfo.activityInfo ?: continue
+            if (!ai.exported || ai.packageName == packageName) continue
+            try {
+                startActivity(candidate)
+                return
+            } catch (_: Exception) {
+                // Continue to next candidate
+            }
+        }
+        try {
+            val fallback = createSafeWebSearchIntent()
+            val resolveInfo = packageManager.resolveActivity(fallback, 0)
+            val ai = resolveInfo?.activityInfo
+            if (ai != null && ai.exported && ai.packageName != packageName) {
+                startActivity(fallback)
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun suppressOpenTransition() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
+        } else {
+            @Suppress("DEPRECATION")
+            overridePendingTransition(0, 0)
+        }
+    }
+
+    private fun suppressCloseTransition() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
         } else {
             @Suppress("DEPRECATION")

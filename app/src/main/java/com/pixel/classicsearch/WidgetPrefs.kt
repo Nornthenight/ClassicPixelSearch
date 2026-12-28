@@ -22,6 +22,7 @@ object WidgetPrefs {
     private const val KEY_OUTER_ALPHA = "outer_alpha_percent"
     private const val KEY_RING_GAP = "ring_gap_dp"
     private const val KEY_CORNER_RADIUS = "corner_radius_dp"
+    private const val KEY_CORNER_RADIUS_MIGRATED_V2 = "corner_radius_migrated_v2"
 
     // Surface styles
     const val SURFACE_DEEP_RING = 0    // Default: system_accent2_300 frame + system_neutral1_10 inner
@@ -51,6 +52,61 @@ object WidgetPrefs {
     // Haptic feedback styles
     const val HAPTIC_CLOCK_TICK = 0
     const val HAPTIC_CONTEXT_CLICK = 1
+
+    const val MIN_CORNER_RADIUS_DP = 12
+    const val MAX_CORNER_RADIUS_DP = 31
+    const val DEFAULT_CORNER_RADIUS_DP = 31
+    const val LEGACY_CORNER_RADIUS_DP = 28
+
+    /**
+     * Resolves the stored corner radius with a one-time migration from the legacy 28dp default
+     * to 31dp. Once migrated, users can freely select and persist 28dp.
+     *
+     * @return Pair of (resolvedRadiusDp, shouldPersistMigration)
+     */
+    internal fun resolveCornerRadiusDp(saved: Int, alreadyMigrated: Boolean): Pair<Int, Boolean> {
+        if (!alreadyMigrated) {
+            val migrated = if (saved == LEGACY_CORNER_RADIUS_DP) DEFAULT_CORNER_RADIUS_DP else saved
+            return migrated.coerceIn(MIN_CORNER_RADIUS_DP, MAX_CORNER_RADIUS_DP) to true
+        }
+        return saved.coerceIn(MIN_CORNER_RADIUS_DP, MAX_CORNER_RADIUS_DP) to false
+    }
+
+    /**
+     * Atomically writes all widget preferences in a single SharedPreferences transaction.
+     */
+    fun saveAll(
+        context: Context,
+        surfaceStyle: Int,
+        iconStyle: Int,
+        opacityPercent: Int,
+        outerAlphaPercent: Int,
+        ringGapDp: Int,
+        cornerRadiusDp: Int,
+        hapticEnabled: Boolean,
+        hapticStyle: Int,
+        micAction: String,
+        middleAction: String,
+        aiAction: String,
+        replaceDockEnabled: Boolean
+    ) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_SURFACE_STYLE, surfaceStyle)
+            .putInt(KEY_ICON_STYLE, iconStyle)
+            .putInt(KEY_OPACITY, opacityPercent.coerceIn(30, 100))
+            .putInt(KEY_OUTER_ALPHA, outerAlphaPercent.coerceIn(0, 100))
+            .putInt(KEY_RING_GAP, ringGapDp.coerceIn(2, 12))
+            .putInt(KEY_CORNER_RADIUS, cornerRadiusDp.coerceIn(MIN_CORNER_RADIUS_DP, MAX_CORNER_RADIUS_DP))
+            .putBoolean(KEY_CORNER_RADIUS_MIGRATED_V2, true)
+            .putBoolean(KEY_HAPTIC_ENABLED, hapticEnabled)
+            .putInt(KEY_HAPTIC_STYLE, hapticStyle)
+            .putString(KEY_MIC_ACTION, micAction)
+            .putString(KEY_MIDDLE_ACTION, middleAction)
+            .putString(KEY_AI_ACTION, aiAction)
+            .putBoolean(KEY_REPLACE_DOCK, replaceDockEnabled)
+            .apply()
+    }
 
     fun getSurfaceStyle(context: Context): Int {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -192,15 +248,23 @@ object WidgetPrefs {
 
     fun getCornerRadiusDp(context: Context): Int {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val saved = prefs.getInt(KEY_CORNER_RADIUS, 31)
-        val value = if (saved == 28) 31 else saved
-        return value.coerceIn(12, 31)
+        val saved = prefs.getInt(KEY_CORNER_RADIUS, DEFAULT_CORNER_RADIUS_DP)
+        val migrated = prefs.getBoolean(KEY_CORNER_RADIUS_MIGRATED_V2, false)
+        val (resolved, shouldPersist) = resolveCornerRadiusDp(saved, migrated)
+        if (shouldPersist) {
+            prefs.edit()
+                .putInt(KEY_CORNER_RADIUS, resolved)
+                .putBoolean(KEY_CORNER_RADIUS_MIGRATED_V2, true)
+                .apply()
+        }
+        return resolved
     }
 
     fun setCornerRadiusDp(context: Context, dp: Int) {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
-            .putInt(KEY_CORNER_RADIUS, dp.coerceIn(12, 31))
+            .putInt(KEY_CORNER_RADIUS, dp.coerceIn(MIN_CORNER_RADIUS_DP, MAX_CORNER_RADIUS_DP))
+            .putBoolean(KEY_CORNER_RADIUS_MIGRATED_V2, true)
             .apply()
     }
 }

@@ -15,19 +15,38 @@ object ShizukuHelper {
     const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
     const val SHIZUKU_REQUEST_CODE = 2001
 
-    fun isInstalled(context: Context): Boolean {
-        return try {
-            context.packageManager.getPackageInfo(SHIZUKU_PACKAGE, 0)
-            true
-        } catch (e: PackageManager.NameNotFoundException) {
-            false
+    /**
+     * Known Shizuku package names including Android 17-compatible forks
+     * (Shizuku+, Shizuku-Next, and drop-in variants).
+     */
+    val KNOWN_SHIZUKU_PACKAGES = listOf(
+        "moe.shizuku.privileged.api",
+        "af.shizuku.plus.api",
+        "moe.shizuku.privileged.api.next",
+        "com.rushiranpise.shizuku"
+    )
+
+    fun findInstalledPackage(context: Context): String? {
+        val pm = context.packageManager
+        for (pkg in KNOWN_SHIZUKU_PACKAGES) {
+            try {
+                pm.getPackageInfo(pkg, 0)
+                return pkg
+            } catch (_: PackageManager.NameNotFoundException) {
+                // Check next known fork
+            }
         }
+        return null
+    }
+
+    fun isInstalled(context: Context): Boolean {
+        return isRunning() || findInstalledPackage(context) != null
     }
 
     fun isRunning(): Boolean {
         return try {
             Shizuku.pingBinder()
-        } catch (e: Throwable) {
+        } catch (_: Throwable) {
             false
         }
     }
@@ -69,17 +88,25 @@ object ShizukuHelper {
         val enabledServices = Settings.Secure.getString(
             context.contentResolver,
             Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
-        ) ?: ""
+        )
         val a11yEnabled = Settings.Secure.getInt(
             context.contentResolver,
             Settings.Secure.ACCESSIBILITY_ENABLED,
             0
         )
-        val services = enabledServices.split(':')
-        return a11yEnabled == 1 && (services.contains(serviceComponent) || services.contains(shortComponent))
+        return a11yEnabled == 1 && ServiceHelper.isAccessibilityComponentPresent(
+            enabledServices,
+            serviceComponent,
+            shortComponent
+        )
     }
 
-    private fun execShizukuCommand(cmd: String): Int {
+    /**
+     * Executes a command directly via `Shizuku.newProcess(args, null, null)` without `sh -c`
+     * interpolation, draining stdout and stderr concurrently on daemon threads to avoid deadlocks.
+     */
+    private fun execShizukuCommand(args: Array<String>): Int {
+        require(args.isNotEmpty()) { "Command args must not be empty" }
         val method = Shizuku::class.java.getDeclaredMethod(
             "newProcess",
             Array<String>::class.java,
@@ -87,17 +114,46 @@ object ShizukuHelper {
             String::class.java
         )
         method.isAccessible = true
-        val process = method.invoke(null, arrayOf("sh", "-c", cmd), null, null) as Process
+        val process = method.invoke(null, args, null, null) as Process
         return try {
-            process.outputStream.close()
-            process.inputStream.use { it.readBytes() }
-            process.errorStream.use { it.readBytes() }
-            if (process.waitFor(5, TimeUnit.SECONDS)) {
+            try {
+                process.outputStream.close()
+            } catch (_: Exception) {}
+
+            val stdoutThread = Thread {
+                try {
+                    process.inputStream.use { it.readBytes() }
+                } catch (_: Exception) {}
+            }.apply {
+                name = "shizuku-stdout-drain"
+                isDaemon = true
+                start()
+            }
+
+            val stderrThread = Thread {
+                try {
+                    process.errorStream.use { it.readBytes() }
+                } catch (_: Exception) {}
+            }.apply {
+                name = "shizuku-stderr-drain"
+                isDaemon = true
+                start()
+            }
+
+            val finished = process.waitFor(5, TimeUnit.SECONDS)
+            val exitCode = if (finished) {
                 process.exitValue()
             } else {
                 process.destroyForcibly()
                 -1
             }
+            try {
+                stdoutThread.join(250L)
+                stderrThread.join(250L)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+            exitCode
         } finally {
             process.destroy()
         }
@@ -110,10 +166,9 @@ object ShizukuHelper {
             return false
         }
         return try {
-            val pkg = context.packageName
-            val cmd = "pm grant $pkg android.permission.WRITE_SECURE_SETTINGS"
-            val exitCode = execShizukuCommand(cmd)
-            Log.i(TAG, "Executed '$cmd', exit code: $exitCode")
+            val args = arrayOf("pm", "grant", context.packageName, Manifest.permission.WRITE_SECURE_SETTINGS)
+            val exitCode = execShizukuCommand(args)
+            Log.i(TAG, "Executed '${args.joinToString(" ")}', exit code: $exitCode")
             exitCode == 0
         } catch (e: Throwable) {
             Log.e(TAG, "Failed to grant WRITE_SECURE_SETTINGS via Shizuku", e)
@@ -122,6 +177,9 @@ object ShizukuHelper {
     }
 
     fun enableAccessibilityService(context: Context): Boolean {
+        if (!WidgetPrefs.isReplaceDockEnabled(context)) {
+            return false
+        }
         if (hasWriteSecureSettings(context)) {
             ServiceHelper.ensureAccessibilityServiceEnabled(context)
             return isAccessibilityServiceEnabled(context)
@@ -131,19 +189,46 @@ object ShizukuHelper {
         }
         return try {
             val serviceComponent = ComponentName(context, LauncherStateService::class.java).flattenToString()
+            val shortComponent = "${context.packageName}/.LauncherStateService"
             val cr = context.contentResolver
-            val existing = Settings.Secure.getString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES) ?: ""
-            val merged = existing.split(':')
-                .filter { it.isNotBlank() }
-                .toMutableSet()
-                .apply { add(serviceComponent) }
-                .joinToString(":")
-            val cmd = "settings put secure enabled_accessibility_services '$merged' && settings put secure accessibility_enabled 1"
-            val exitCode = execShizukuCommand(cmd)
-            Log.i(TAG, "Executed enable a11y service via Shizuku, exit code: $exitCode")
-            exitCode == 0
+            val existing = Settings.Secure.getString(cr, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+            val merged = ServiceHelper.mergeAccessibilityService(existing, serviceComponent, shortComponent)
+
+            val serviceExit = if (merged != null) {
+                execShizukuCommand(
+                    arrayOf("settings", "put", "secure", Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, merged)
+                )
+            } else {
+                0
+            }
+            val enableExit = execShizukuCommand(
+                arrayOf("settings", "put", "secure", Settings.Secure.ACCESSIBILITY_ENABLED, "1")
+            )
+            Log.i(TAG, "Executed enable a11y service via Shizuku, exits=($serviceExit, $enableExit)")
+            serviceExit == 0 && enableExit == 0
         } catch (e: Throwable) {
             Log.e(TAG, "Failed to enable AccessibilityService via Shizuku", e)
+            false
+        }
+    }
+
+    /**
+     * Force-stops Pixel Launcher so it immediately re-reads `selected_search_engine`
+     * and `search_global_search_activity` on Android 17 QPR2+ / Android 18.
+     */
+    fun restartPixelLauncher(): Boolean {
+        if (!isRunning() || !isPermissionGranted()) {
+            Log.w(TAG, "Cannot restart Pixel Launcher: Shizuku running=${isRunning()}, granted=${isPermissionGranted()}")
+            return false
+        }
+        return try {
+            val exitCode = execShizukuCommand(
+                arrayOf("am", "force-stop", ServiceHelper.PIXEL_LAUNCHER_PACKAGE)
+            )
+            Log.i(TAG, "Executed restartPixelLauncher, exit code: $exitCode")
+            exitCode == 0
+        } catch (e: Throwable) {
+            Log.e(TAG, "Failed to restart Pixel Launcher via Shizuku", e)
             false
         }
     }
